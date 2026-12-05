@@ -36,6 +36,7 @@ from sound_agent import (
     is_device_status_report,
     is_sound_agent_notification,
     mailbox_handler_installed,
+    SoundAgentError,
 )
 
 VK_VOLUME_MUTE = 0xAD
@@ -401,18 +402,28 @@ def send_pc_link_enable(
     *,
     device_family: str = "FWM",
     pc_link: PcLinkSession | None = None,
+    safe_mode: bool = False,
 ) -> str:
+    """Switch PC Link on.
+
+    safe_mode: never write the Philips setup block (code + hooks) into the
+    chip. Used after the stereo restarted right after an activation, so a unit
+    whose firmware does not take that block cannot get stuck in a restart loop.
+    """
     active_profile = profile or detect_profile() or default_profile()
     family = str(device_family).strip().upper()
     if family not in {"FWM", "MCM"}:
         raise ValueError("Familia do aparelho invalida; use FWM ou MCM.")
-    result = _send_pc_link_enable(active_profile, family)
+    result, mailbox_installed = _send_pc_link_enable(active_profile, family, safe_mode)
     if pc_link is not None:
-        pc_link.on_activation(mailbox_installed=family == "MCM")
+        pc_link.on_activation(mailbox_installed=mailbox_installed)
     return result
 
 
-def _send_pc_link_enable(active_profile: DeviceProfile, family: str) -> str:
+def _send_pc_link_enable(
+    active_profile: DeviceProfile, family: str, safe_mode: bool = False
+) -> tuple[str, bool]:
+    """Activate the unit; returns the log text and whether the A544 mailbox is in."""
     with USB_LOCK:
         with usb1.USBContext() as ctx:
             dev = _find_device(ctx, active_profile)
@@ -435,10 +446,15 @@ def _send_pc_link_enable(active_profile: DeviceProfile, family: str) -> str:
                             f"O modo MCM (Sound Agent) usa o chip 0471:0111; este aparelho e "
                             f"{active_profile.vid_pid_label}. Escolha FWM/FWC."
                         )
+                    if not safe_mode:
+                        lines.append(
+                            initialize_mcm_sound_agent(handle, revision=revision)
+                        )
+                        return "\n".join(lines), True
                     lines.append(
-                        initialize_mcm_sound_agent(handle, revision=revision)
+                        "Modo seguro: o radio reiniciou depois da ativacao do Sound Agent, "
+                        "entao sera feita so a ativacao simples do PC Link (sem gravar codigo no chip)."
                     )
-                    return "\n".join(lines)
 
                 for packet in active_profile.pc_link_packets:
                     sent = handle.controlWrite(
@@ -459,7 +475,7 @@ def _send_pc_link_enable(active_profile: DeviceProfile, family: str) -> str:
                         f"{sent}/{len(packet.payload)}"
                     )
                     time.sleep(0.03)
-                return "\n".join(lines)
+                return "\n".join(lines), False
             finally:
                 handle.close()
 
@@ -690,6 +706,13 @@ def ensure_pc_link_mailbox(handle) -> list[str]:
     if mailbox_handler_installed(handle):
         return []
     return install_mailbox_handler(handle)
+
+
+def refuse_pc_link_mailbox(_handle) -> list[str]:
+    """ensure_mailbox used in safe mode: the setup block is never written."""
+    raise SoundAgentError(
+        "Modo seguro: canal de respostas desligado para nao gravar codigo no chip."
+    )
 
 
 def set_default_output(profile: DeviceProfile | None = None) -> None:
@@ -929,6 +952,7 @@ class RadioButtonListener:
         self._last_unknown_report: bytes | None = None
         self._last_unknown_report_time = 0.0
         self._device_family = "FWM"
+        self._safe_mode = False
         self._sound_agent_state = SoundAgentState()
         # Learned remote map: {raw report hex (no spaces): action_id}
         self._learned: dict[str, str] = {}
@@ -939,6 +963,10 @@ class RadioButtonListener:
     def set_buttons_enabled(self, enabled: bool) -> None:
         """Buttons off: still answer the unit's PC Link requests, ignore presses."""
         self._buttons_enabled = bool(enabled)
+
+    def set_safe_mode(self, enabled: bool) -> None:
+        """Safe mode: leave Sound Agent requests unanswered (no setup block)."""
+        self._safe_mode = bool(enabled)
 
     def set_device_family(self, device_family: str) -> None:
         family = str(device_family).strip().upper()
@@ -1098,6 +1126,8 @@ class RadioButtonListener:
                     if not data:
                         continue
 
+                    if self._device_family == "MCM" and is_sound_agent_notification(data) and self._safe_mode:
+                        continue  # safe mode: no Sound Agent replies (they need the setup block)
                     if self._device_family == "MCM" and self._dispatch_mcm_notification(handle, data):
                         continue
 

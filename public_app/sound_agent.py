@@ -383,8 +383,13 @@ def initialize_mcm_sound_agent(
         + (f" (revisao USB {revision:04X})" if revision is not None else "")
     ]
 
-    for line in install_mailbox_handler(handle, timeout_ms=timeout_ms, sleep=sleep):
-        trace.append(line.replace("Setup Philips:", "MCM setup:"))
+    # Rewriting the block while the chip's hooks already jump into it would
+    # change code that is running; the original filter wrote it once per start.
+    if mailbox_handler_installed(handle, timeout_ms=timeout_ms):
+        trace.append("MCM setup: bloco Philips ja presente no chip; nao foi regravado")
+    else:
+        for line in install_mailbox_handler(handle, timeout_ms=timeout_ms, sleep=sleep):
+            trace.append(line.replace("Setup Philips:", "MCM setup:"))
 
     states: list[int] = []
     for attempt in range(1, 3):

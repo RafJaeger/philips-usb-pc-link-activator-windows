@@ -55,6 +55,7 @@ from philips_pc_link_core import (
     default_log_path,
     detect_profile,
     ensure_pc_link_mailbox,
+    refuse_pc_link_mailbox,
     find_philips_render_endpoint_fast,
     export_log,
     get_start_with_windows,
@@ -71,6 +72,9 @@ from philips_pc_link_core import (
 
 SINGLE_INSTANCE_NAME = "PhilipsUSBPCLinkActivator"
 MCM_RETRY_SECONDS = 10.0
+# A stereo that drops off USB this soon after the setup block was written
+# restarted because of it (its firmware does not take the Philips block).
+RESTART_WINDOW_SECONDS = 12.0
 
 
 def notify_existing_instance() -> bool:
@@ -430,7 +434,7 @@ class MainWindow(QMainWindow):
         self.bridge.display_mode.connect(self.on_display_mode_from_radio)
         self.pc_link = PcLinkSession(
             self.pc_link_host,
-            ensure_mailbox=ensure_pc_link_mailbox,
+            ensure_mailbox=self._ensure_mailbox,
             display_enabled=lambda: self._show_title,
             display_width=lambda: self._display_width,
             composer=self.display,
@@ -452,6 +456,16 @@ class MainWindow(QMainWindow):
         self.last_activation = 0.0
         self.last_ready = False
         self._next_mcm_retry_at = 0.0
+        # Restart guard: see RESTART_WINDOW_SECONDS and _on_unit_dropped().
+        self._safe_mode = str(self.settings.value("safe_mode", "0")) == "1"
+        self._auto_paused = False
+        self._risky_write_at = 0.0
+        self.radio_listener.set_safe_mode(self._safe_mode)
+        if self._safe_mode:
+            self.log(
+                "Modo seguro ativo: o radio reiniciou antes com o codigo do driver Philips, "
+                "entao o app so faz a ativacao simples. Para sair dele, troque o tipo de aparelho."
+            )
         self._last_auto_log = 0.0
         self._operation_lock = threading.Lock()
         self._operation_running = False
@@ -1001,8 +1015,40 @@ class MainWindow(QMainWindow):
             and self._control_ready
             and not self._operation_running
             and not self._pc_link_active
+            and not self._auto_paused
         ):
             self.activate_now(auto=True)
+
+    def _ensure_mailbox(self, handle) -> list[str]:
+        """PcLinkSession hook: install the Philips block unless in safe mode."""
+        if self._safe_mode:
+            return refuse_pc_link_mailbox(handle)
+        lines = ensure_pc_link_mailbox(handle)
+        if lines:
+            self._risky_write_at = time.time()
+        return lines
+
+    def _set_safe_mode(self, enabled: bool) -> None:
+        self._safe_mode = bool(enabled)
+        self.settings.setValue("safe_mode", "1" if enabled else "0")
+        self.radio_listener.set_safe_mode(self._safe_mode)
+
+    def _on_unit_dropped(self) -> None:
+        """The stereo left USB. Right after the setup block: it restarted."""
+        written_at, self._risky_write_at = self._risky_write_at, 0.0
+        if not written_at or time.time() - written_at > RESTART_WINDOW_SECONDS:
+            return
+        if not self._safe_mode:
+            self._set_safe_mode(True)
+            self.bridge.log.emit(
+                "O radio reiniciou logo depois de receber o codigo do driver Philips. "
+                "Para nao ficar reiniciando, o app passa a usar o modo seguro (so a ativacao simples)."
+            )
+        else:
+            self._auto_paused = True
+            self.bridge.log.emit(
+                "O radio reiniciou de novo. A ativacao automatica foi pausada; use Ativar para tentar."
+            )
 
     def selected_device_family(self) -> str:
         return str(self.family_combo.currentData() or "FWM").upper()
@@ -1014,6 +1060,10 @@ class MainWindow(QMainWindow):
         self._pc_link_active = False
         self.last_activation = 0.0
         self._next_mcm_retry_at = 0.0
+        self._auto_paused = False
+        if self._safe_mode:
+            self._set_safe_mode(False)
+            self.log("Modo seguro desligado: a proxima ativacao volta a ser a completa.")
         if family == "MCM":
             self.log("Modo MCM selecionado: sera usada a negociacao do Sound Agent 2.")
         else:
@@ -1124,6 +1174,10 @@ class MainWindow(QMainWindow):
             and status.usb_connection_key
             and status.usb_connection_key != self._last_usb_connection_key
         )
+        if (self.last_ready and not ready) or (
+            connection_changed and self._last_usb_connection_key is not None
+        ):
+            self._on_unit_dropped()
         if connection_changed:
             self._pc_link_active = False
             self._next_mcm_retry_at = 0.0
@@ -1146,7 +1200,7 @@ class MainWindow(QMainWindow):
         self.last_ready = ready
         self._update_steps(status)
 
-        if self.auto_checkbox.isChecked() and ready and not operation_running:
+        if self.auto_checkbox.isChecked() and ready and not operation_running and not self._auto_paused:
             now = time.time()
             if self.selected_device_family() == "MCM":
                 retry_due = self._next_mcm_retry_at > 0 and now >= self._next_mcm_retry_at
@@ -1189,6 +1243,12 @@ class MainWindow(QMainWindow):
     def activate_now(self, auto: bool = False) -> None:
         label = "Auto-reativando PC Link..." if auto else "Ativando PC Link..."
         family = self.selected_device_family()
+        if not auto:
+            self._auto_paused = False
+        safe_mode = self._safe_mode
+        if family == "MCM" or safe_mode:
+            # MCM writes the Philips block now; in safe mode any restart counts.
+            self._risky_write_at = time.time()
         self.last_activation = time.time()
         log_result = True
         if auto and time.time() - self._last_auto_log < 120:
@@ -1203,7 +1263,9 @@ class MainWindow(QMainWindow):
             if restart_listener:
                 self.radio_listener.stop()
             try:
-                result = send_pc_link_enable(device_family=family, pc_link=self.pc_link)
+                result = send_pc_link_enable(
+                    device_family=family, pc_link=self.pc_link, safe_mode=safe_mode
+                )
             except Exception:
                 self._pc_link_active = False
                 if family == "MCM":

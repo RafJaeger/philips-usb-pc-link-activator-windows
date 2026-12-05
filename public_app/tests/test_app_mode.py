@@ -38,6 +38,9 @@ class FakeListener:
     def set_buttons_enabled(self, enabled):
         self.buttons_enabled = enabled
 
+    def set_safe_mode(self, _enabled):
+        pass
+
     def set_device_family(self, _family):
         pass
 
@@ -157,6 +160,55 @@ class AppModeTests(unittest.TestCase):
         self.assertEqual(calls[0]["device_family"], "MCM")
         self.assertIs(calls[0]["pc_link"], window.pc_link)
         self.assertTrue(window._pc_link_active)
+
+    def test_restart_right_after_setup_block_turns_on_safe_mode(self):
+        FakeSettings.values.pop("safe_mode", None)
+        window = app.MainWindow()
+        window.auto_checkbox.setChecked(False)
+        window.family_combo.setCurrentIndex(window.family_combo.findData("MCM"))
+        calls = []
+        original_send = app.send_pc_link_enable
+        app.send_pc_link_enable = lambda **kwargs: calls.append(kwargs) or "ack"
+        window.run_bg = lambda _label, fn, **_kwargs: fn()
+        try:
+            window.activate_now()
+            self.assertFalse(calls[0]["safe_mode"])
+            window._on_unit_dropped()  # the stereo restarted at once
+            self.assertTrue(window._safe_mode)
+            self.assertEqual(FakeSettings.values["safe_mode"], "1")
+            self.assertFalse(window._auto_paused)
+
+            window.activate_now(auto=True)
+            self.assertTrue(calls[1]["safe_mode"])
+            window._on_unit_dropped()  # restarted even in safe mode
+            self.assertTrue(window._auto_paused)
+
+            window.activate_now()  # a manual press tries again
+            self.assertFalse(window._auto_paused)
+            self.assertTrue(calls[2]["safe_mode"])
+
+            window.family_combo.setCurrentIndex(window.family_combo.findData("FWM"))
+            self.assertFalse(window._safe_mode)
+            self.assertEqual(FakeSettings.values["safe_mode"], "0")
+        finally:
+            app.send_pc_link_enable = original_send
+            window._force_quit = True
+            window.close()
+            FakeSettings.values.pop("safe_mode", None)
+
+    def test_unplugging_long_after_activation_is_not_a_restart(self):
+        FakeSettings.values.pop("safe_mode", None)
+        window = app.MainWindow()
+        window.auto_checkbox.setChecked(False)
+        try:
+            window._risky_write_at = time.time() - 60
+            window._on_unit_dropped()
+            self.assertFalse(window._safe_mode)
+            window._on_unit_dropped()  # nothing was written: never counts
+            self.assertFalse(window._safe_mode)
+        finally:
+            window._force_quit = True
+            window.close()
 
     def test_pc_link_channel_stays_on_for_title_display_without_buttons(self):
         window = app.MainWindow()

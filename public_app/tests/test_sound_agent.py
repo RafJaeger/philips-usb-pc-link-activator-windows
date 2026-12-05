@@ -29,6 +29,9 @@ class FakeHandle:
 
     def controlRead(self, request_type, request, value, index, length, *, timeout):
         self.reads.append((request_type, request, value, index, length, timeout))
+        memory = getattr(self, "memory", {})
+        if index in memory:
+            return memory[index][:length]
         if index == 0xA4C1:
             return b"\x4a"
         if index == 0xA544:
@@ -76,6 +79,15 @@ class SoundAgentTests(unittest.TestCase):
         )
         self.assertTrue(all(item[0:3] == (0x40, 0x04, 0) for item in handle.writes))
         self.assertTrue(all(item[0:3] == (0xC0, 0x05, 0) for item in handle.reads))
+
+    def test_installed_block_is_not_written_again(self):
+        handle = FakeHandle(a544=[0])
+        handle.memory = {0xA0DE: bytes.fromhex("56 A5"), 0xA556: LEGACY_MCM_SETUP[2][1][:4]}
+        trace = initialize_mcm_sound_agent(handle, revision=0x0402, sleep=lambda _s: None)
+        self.assertIn("nao foi regravado", trace)
+        addresses = [item[3] for item in handle.writes]
+        self.assertNotIn(0xA556, addresses)
+        self.assertNotIn(0xA0DE, addresses)
 
     def test_short_usb_write_is_failure(self):
         with self.assertRaisesRegex(SoundAgentError, "Transferencia incompleta"):
