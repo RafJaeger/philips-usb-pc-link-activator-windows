@@ -192,6 +192,9 @@ sends each channel to the right stereo.
 - Room map: drag the speakers around the listening spot; distance sets the
   delay and level of each one. Trim, mute and polarity per speaker, plus a test
   tone.
+- Display text per stereo: while Surround Link plays, each stereo can show
+  its own text (for example "L R", "SUBWOOFER", "SURROUND") instead of the
+  song. Every stereo on USB is served, not only the first one.
 - Bass management with a linear-phase crossover for the sub, so the sub and the
   other speakers stay in time.
 - Stereo sources are spread to the surround speakers (Pro Logic style), and the

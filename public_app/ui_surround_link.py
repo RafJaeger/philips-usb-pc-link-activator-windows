@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSizePolicy,
     QSlider,
@@ -64,7 +65,12 @@ QFrame#radioRow {{ background: {PANEL}; border: 1px solid {PANEL_EDGE}; border-r
 QFrame#radioRow[selected="true"] {{ border-color: {ACCENT}; }}
 QLabel#radioName {{ font-size: 15px; font-weight: 800; color: {TEXT}; }}
 QLabel#sideLabel {{ font-size: 12px; font-weight: 700; color: {MUTED}; }}
-QPushButton#testButton {{ padding: 4px 10px; font-size: 13px; }}
+QPushButton#testButton {{
+    padding: 4px 10px; font-size: 13px; color: {TEXT}; border: 1px solid {PANEL_EDGE};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3a414b, stop:1 #262b33);
+}}
+QPushButton#testButton:hover {{ border-color: {ACCENT}; }}
+QPushButton#testButton:disabled {{ color: #5d6570; background: #22272e; }}
 QPushButton#testButton:checked {{ background: {LED_WAIT}; color: #1b1f25; border-color: #ffd27a; }}
 QLabel#bigState {{ font-size: 17px; font-weight: 800; color: {TEXT}; }}
 """
@@ -374,6 +380,7 @@ class RadioRow(QFrame):
     test_clicked = Signal(int, bool)  # box index, on
     focus_box = Signal(int)
     remove_clicked = Signal(int)  # radio index
+    display_changed = Signal()
 
     def __init__(self, index: int, radio: ht.RadioConfig) -> None:
         super().__init__()
@@ -428,11 +435,27 @@ class RadioRow(QFrame):
             self.combos.append(combo)
             self.tests.append(test)
 
+        display_caption = QLabel("Visor")
+        display_caption.setObjectName("sideLabel")
+        self.display_edit = QLineEdit(radio.display)
+        self.display_edit.setMaxLength(ht.DISPLAY_MAX_CHARS)
+        self.display_edit.setPlaceholderText("Vazio: mostra a musica")
+        self.display_edit.setToolTip(
+            "O que aparece no visor deste radio enquanto o Surround Link esta ligado. "
+            "Ex.: L R, SUBWOOFER, SURROUND. Texto maior que o visor passa rolando."
+        )
+        self.display_edit.textChanged.connect(self._on_display)
+        display_line = QHBoxLayout()
+        display_line.setSpacing(8)
+        display_line.addWidget(display_caption)
+        display_line.addWidget(self.display_edit, 1)
+
         layout = QVBoxLayout()
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(8)
         layout.addLayout(top)
         layout.addLayout(sides)
+        layout.addLayout(display_line)
         self.setLayout(layout)
         self.enabled_box.toggled.connect(self._on_enabled)
         self._sync_enabled()
@@ -446,6 +469,13 @@ class RadioRow(QFrame):
         if box.role != "OFF":
             box.x, box.y = ht.default_position(box.role)
         self.role_changed.emit(self.index * 2 + side)
+
+    def _on_display(self, text: str) -> None:
+        self.radio.display = text.strip()
+        self.display_changed.emit()
+
+    def set_display(self, text: str) -> None:
+        self.display_edit.setText(text)  # emits display_changed
 
     def _on_enabled(self, on: bool) -> None:
         self.radio.enabled = on
@@ -488,6 +518,7 @@ class SurroundLinkPanel(QWidget):
 
     message = Signal(str)
     active_changed = Signal(bool)  # playing or not (the app moves the volume keys)
+    displays_changed = Signal()  # text for the stereos' displays
     _engine_log = Signal(str)
 
     def __init__(self, settings) -> None:
@@ -624,7 +655,8 @@ class SurroundLinkPanel(QWidget):
         box, layout = _card("3. Radios")
         layout.addWidget(_hint(
             "Cada radio tem duas caixas. Escolha o que cada uma faz. Se mudar alguma, "
-            "o modo passa para Personalizado."
+            "o modo passa para Personalizado. Em Visor, escreva o que aparece na tela "
+            "de cada radio enquanto o Surround Link toca (ex.: L R, SUBWOOFER)."
         ))
         self.radio_list = QVBoxLayout()
         self.radio_list.setSpacing(8)
@@ -634,6 +666,16 @@ class SurroundLinkPanel(QWidget):
             "e clique em Procurar de novo."
         )
         layout.addWidget(self.no_radio_label)
+        self.fill_display_button = QPushButton("Escrever a funcao no visor de cada um")
+        self.fill_display_button.setObjectName("secondaryButton")
+        self.fill_display_button.setToolTip(
+            "Preenche o Visor de cada radio com o que ele faz: FRENTE, SUBWOOFER, SURROUND..."
+        )
+        self.fill_display_button.clicked.connect(self._fill_displays)
+        fill_line = QHBoxLayout()
+        fill_line.addWidget(self.fill_display_button)
+        fill_line.addStretch(1)
+        layout.addLayout(fill_line)
         self.others_box = QCheckBox("Mostrar outras saidas de som (caixas do PC, fone, TV)")
         self.others_box.setChecked(str(self.settings.value(OTHERS_KEY, "0")) == "1")
         self.others_box.toggled.connect(self._on_show_others)
@@ -878,6 +920,7 @@ class SurroundLinkPanel(QWidget):
             row.test_clicked.connect(self._test)
             row.focus_box.connect(self._select_box)
             row.remove_clicked.connect(self._remove_radio)
+            row.display_changed.connect(self._on_display_text)
             self.radio_list.addWidget(row)
             self._rows.append(row)
         self.no_radio_label.setVisible(not self._rows)
@@ -1129,6 +1172,24 @@ class SurroundLinkPanel(QWidget):
         self.settings.setValue(SETTINGS_KEY, self.config.to_json())
         if self.active:
             self._engine.update(self._copy_config())
+
+    def _on_display_text(self) -> None:
+        # Only the stereos' displays change: the audio is left alone.
+        self.settings.setValue(SETTINGS_KEY, self.config.to_json())
+        self.displays_changed.emit()
+
+    def _fill_displays(self) -> None:
+        for row in self._rows:
+            if row.radio.enabled:
+                row.set_display(ht.suggested_display(row.radio))
+
+    def display_texts(self) -> dict[str, str]:
+        """{output id: text} of the stereos in use that have a display text."""
+        return {
+            r.endpoint_id: r.display
+            for r in self.config.radios
+            if r.enabled and r.display.strip()
+        }
 
     def _copy_config(self) -> ht.TheaterConfig:
         # The engine thread gets its own copy; the UI keeps editing this one.

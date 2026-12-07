@@ -44,6 +44,7 @@ from software_volume import SoftwareVolume
 from tone_control import ChipTone
 from ui_equalizer import EqualizerPanel
 from ui_surround_link import SurroundLinkPanel
+import wasapi
 from pc_link_protocol import DEFAULT_DISPLAY_WIDTH, MAX_TEXT_CHARS, PcLinkSession, display_text
 from theme import STYLESHEET, HeaderBar, LcdPanel, StepRow, page_title
 from philips_pc_link_core import (
@@ -227,6 +228,12 @@ class MainWindow(QMainWindow):
         self.surround_panel = SurroundLinkPanel(self.settings)
         self.surround_panel.message.connect(self.log)
         self.surround_panel.active_changed.connect(set_surround_active)
+        # Surround Link: text on each stereo's display ({USB location: text}).
+        self._display_texts: dict[str, str] = {}
+        self._radio_labels: dict[str, str] = {}
+        self._extra_factory = self._extra_pc_link_session
+        self.surround_panel.active_changed.connect(self._sync_surround_displays)
+        self.surround_panel.displays_changed.connect(self._sync_surround_displays)
         self.bridge.equalizer_done.connect(self.equalizer_panel.refresh_status)
 
         self.activate_button.setObjectName("bigButton")
@@ -451,6 +458,7 @@ class MainWindow(QMainWindow):
             display_enabled=lambda: self._show_title,
             display_width=lambda: self._display_width,
             composer=self.display,
+            label=lambda: self._radio_labels.get(self.radio_listener.primary_location or "", ""),
         )
         self.mode_combo.currentIndexChanged.connect(self.on_display_mode_changed)
         self.effect_combo.currentIndexChanged.connect(self.on_display_effect_changed)
@@ -648,7 +656,7 @@ class MainWindow(QMainWindow):
             "Som: o volume do Windows funciona na saida Philips; o equalizador do Sound Agent "
             "e os graves/agudos do radio ficam na pagina Som.\n"
             "Controle: botoes do radio e do controle remoto viram comandos do Windows.\n"
-            "Surround Link: varios radios no USB tocando juntos, em estereo, 5.1, 7.1 ou do seu jeito. "
+            "Surround Link: varios radios no USB tocando juntos, em estereo, 5.1, 7.1 ou do seu jeito. Cada radio pode mostrar um texto proprio no visor. "
             "Precisa do VB-CABLE, que a propria pagina ajuda a instalar.",
         )
 
@@ -1475,6 +1483,40 @@ class MainWindow(QMainWindow):
             self.buttons_checkbox.isChecked()
             or self.display_checkbox.isChecked()
             or self.selected_device_family() == "MCM"
+            or self.surround_panel.active
+        )
+
+    # ----- Surround Link: o visor de cada radio -----
+
+    def _refresh_radio_labels(self) -> None:
+        """Pair each output's text with its stereo's USB port (any thread)."""
+        labels: dict[str, str] = {}
+        for endpoint_id, text in dict(self._display_texts).items():
+            location = wasapi.endpoint_usb_location(endpoint_id)
+            if location:
+                labels[location] = text
+        self._radio_labels = labels
+
+    def _sync_surround_displays(self, *_args) -> None:
+        """While Surround Link plays, every stereo is served with its own text."""
+        if not hasattr(self, "radio_listener"):
+            return
+        active = self.surround_panel.active
+        self._display_texts = self.surround_panel.display_texts() if active else {}
+        self._refresh_radio_labels()
+        self.radio_listener.set_extra_sessions(self._extra_factory if active else None)
+        self.sync_button_listener()
+
+    def _extra_pc_link_session(self, location: str) -> PcLinkSession:
+        """USB thread: a session for one more stereo (Surround Link)."""
+        if location not in self._radio_labels:
+            self._refresh_radio_labels()  # plugged in after the texts were set
+        return PcLinkSession(
+            self.pc_link_host,
+            ensure_mailbox=self._ensure_mailbox,
+            display_enabled=lambda: self._show_title,
+            display_width=lambda: self._display_width,
+            label=lambda: self._radio_labels.get(location, ""),
         )
 
     def sync_button_listener(self) -> None:

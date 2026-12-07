@@ -334,6 +334,7 @@ class PcLinkSession:
         display_enabled: Callable[[], bool] = lambda: True,
         display_width: Callable[[], int] = lambda: DEFAULT_DISPLAY_WIDTH,
         composer=None,
+        label: Callable[[], str] = lambda: "",
         timeout_ms: int = 1000,
         ready_timeout_s: float = 1.25,
         sleep: Callable[[float], None] = time.sleep,
@@ -348,6 +349,9 @@ class PcLinkSession:
         # display_modes.DisplayComposer: modes, effects and notices. Without
         # it the session shows the plain scrolling 'Title - Artist' line.
         self.composer = composer
+        # Fixed text for this stereo (Surround Link: "L R", "SUB"...). While
+        # it is set the display shows it instead of the music.
+        self._label = label
         self._timeout_ms = timeout_ms
         self._ready_timeout_s = ready_timeout_s
         self._sleep = sleep
@@ -418,6 +422,17 @@ class PcLinkSession:
         except Exception:
             info = None
         return info or MediaInfo()
+
+    def label_line(self) -> str:
+        """The fixed text, centred when it fits the display."""
+        try:
+            text = display_text(self._label() or "", MAX_LINE_CHARS)
+        except Exception:  # noqa: BLE001
+            return ""
+        width = max(1, min(MAX_TEXT_CHARS, int(self._display_width())))
+        if text and len(text) < width:
+            text = text.center(width).rstrip()
+        return text
 
     def _note_failure(self, exc: Exception) -> str:
         self.state.failures += 1
@@ -586,17 +601,24 @@ class PcLinkSession:
         refresh = self.state.refresh_pending
         self.state.refresh_pending = False
         now = self._monotonic()
-        if self.composer is not None:
+        label = self.label_line()
+        if self.composer is not None and not label:
             messages.extend(self._poll_composer(handle, media, now, refresh))
             return [message for message in messages if message]
         width_changed = self.display.configure(self._display_width())
-        line = display_line(media) if self._display_enabled() else ""
+        if label:
+            line = label
+        else:
+            line = display_line(media) if self._display_enabled() else ""
         text_changed = self.display.set_text(line, now)
+        # The composer compares with this: dropping the label shows the
+        # music again at once.
+        self.state.last_window = self.display.window()
         # Players often toggle the album field while a song plays, so only a
         # change of the shown text (or width) is announced to the unit.
         first_snapshot = self.state.last_track_key is None
         self.state.last_track_key = media.track_key
-        if first_snapshot and not refresh:
+        if first_snapshot and not refresh and not label:
             return [message for message in messages if message]
 
         if refresh or text_changed or width_changed:
@@ -636,12 +658,16 @@ class PcLinkSession:
     def current_display(self, media: MediaInfo | None = None) -> str:
         """Window of the display line the unit should show right now."""
         info = media or self._media()
-        if self.composer is not None:
+        label = self.label_line()
+        if self.composer is not None and not label:
             if not self._display_enabled():
                 return "PC LINK"
             return self.composer.window(self._monotonic(), info, self._display_width())
         self.display.configure(self._display_width())
-        line = display_line(info) if self._display_enabled() else ""
+        if label:
+            line = label
+        else:
+            line = display_line(info) if self._display_enabled() else ""
         self.display.set_text(line, self._monotonic())
         return self.display.window()
 

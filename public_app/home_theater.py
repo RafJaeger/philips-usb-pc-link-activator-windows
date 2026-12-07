@@ -150,9 +150,37 @@ class RadioConfig:
     left: BoxConfig = field(default_factory=BoxConfig)
     right: BoxConfig = field(default_factory=BoxConfig)
     enabled: bool = True
+    display: str = ""  # fixed text on this stereo's display; empty = the music
 
     def boxes(self) -> tuple[BoxConfig, BoxConfig]:
         return (self.left, self.right)
+
+
+DISPLAY_MAX_CHARS = 24
+_PAIR_DISPLAY = {
+    ("FL", "FR"): "FRENTE",
+    ("SL", "SR"): "SURROUND",
+    ("BL", "BR"): "TRASEIRA",
+    ("FWL", "FWR"): "LARGA",
+    ("TFL", "TFR"): "ALTO F",
+    ("TRL", "TRR"): "ALTO T",
+    ("STL", "STR"): "ESTEREO",
+}
+_SINGLE_DISPLAY = {"SUB": "SUBWOOFER", "C": "CENTRO"}
+
+
+def suggested_display(radio: RadioConfig) -> str:
+    """What the stereo does, for its display: FRENTE, SUBWOOFER, CENTRO SUB..."""
+    roles = [box.role for box in radio.boxes() if box.role != "OFF"]
+    if not roles:
+        return ""
+    pair = tuple(roles)
+    for known, text in _PAIR_DISPLAY.items():
+        if pair in (known, known[::-1]):
+            return text
+    if len(set(roles)) == 1:
+        return _SINGLE_DISPLAY.get(roles[0], ROLE_BY_KEY[roles[0]].short)
+    return " ".join(ROLE_BY_KEY[role].short for role in roles)
 
 
 MODES = (
@@ -198,6 +226,7 @@ class TheaterConfig:
                         left=_box_from(item.get("left")),
                         right=_box_from(item.get("right")),
                         enabled=bool(item.get("enabled", True)),
+                        display=str(item.get("display") or "")[:DISPLAY_MAX_CHARS],
                     )
                 )
             except (KeyError, TypeError):

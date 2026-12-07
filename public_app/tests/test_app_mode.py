@@ -47,6 +47,12 @@ class FakeListener:
     def set_profile(self, _profile):
         pass
 
+    primary_location = None
+    extra_factory = None
+
+    def set_extra_sessions(self, factory):
+        self.extra_factory = factory
+
     def start(self):
         self.running = True
 
@@ -221,6 +227,43 @@ class AppModeTests(unittest.TestCase):
             self.assertTrue(window.radio_listener.running)
             self.assertFalse(window.radio_listener.buttons_enabled)
         finally:
+            window._force_quit = True
+            window.close()
+
+    def test_surround_link_puts_a_text_on_each_radio(self):
+        import home_theater as ht
+
+        saved = app.wasapi.endpoint_usb_location
+        app.wasapi.endpoint_usb_location = {"ph0": "0471:0111@1", "ph1": "0471:0111@2"}.get
+        window = app.MainWindow()
+        try:
+            window.auto_checkbox.setChecked(False)
+            window._control_ready = True
+            window.buttons_checkbox.setChecked(False)
+            window.display_checkbox.setChecked(False)
+            panel = window.surround_panel
+            panel.config.radios = [
+                ht.RadioConfig("ph0", "Philips", display="L R"),
+                ht.RadioConfig("ph1", "Philips", display="Subwoofer"),
+            ]
+            panel._engine = SimpleNamespace(running=True)  # Surround Link playing
+            window._sync_surround_displays()
+            listener = window.radio_listener
+            self.assertTrue(listener.running)  # needed even with display and buttons off
+            self.assertIsNotNone(listener.extra_factory)
+            listener.primary_location = "0471:0111@1"
+            self.assertEqual(window.pc_link.label_line(), "  L R")
+            extra = listener.extra_factory("0471:0111@2")
+            self.assertEqual(extra.label_line(), "Subwoofer")
+
+            panel._engine = SimpleNamespace(running=False)
+            window._sync_surround_displays()
+            self.assertIsNone(listener.extra_factory)
+            self.assertEqual(window.pc_link.label_line(), "")
+            self.assertFalse(listener.running)
+        finally:
+            app.wasapi.endpoint_usb_location = saved
+            window.surround_panel._engine = None
             window._force_quit = True
             window.close()
 

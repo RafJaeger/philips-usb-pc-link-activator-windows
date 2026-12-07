@@ -415,6 +415,19 @@ def _find_device(ctx: usb1.USBContext, profile: DeviceProfile):
     return None
 
 
+def usb_location(dev) -> str:
+    """'0471:0111@3.2': USB id plus the port path (root port, hub ports).
+
+    Windows gives the same path for the stereo's audio output, so a Surround
+    Link radio (an output) can be matched with its USB control channel.
+    """
+    try:
+        ports = ".".join(str(port) for port in dev.getPortNumberList())
+    except Exception:  # noqa: BLE001
+        ports = ""
+    return f"{dev.getVendorID():04x}:{dev.getProductID():04x}@{ports or '?'}"
+
+
 def send_pc_link_enable(
     profile: DeviceProfile | None = None,
     *,
@@ -1010,6 +1023,11 @@ class RadioButtonListener:
         self._sound_agent_state = SoundAgentState()
         # Learned remote map: {raw report hex (no spaces): action_id}
         self._learned: dict[str, str] = {}
+        # Surround Link: a session for each other stereo on USB (its own
+        # display text). None = only the first stereo is served.
+        self._extra_session: Callable[[str], PcLinkSession | None] | None = None
+        self.primary_location: str | None = None
+        self.extra_locations: list[str] = []
 
     def set_learned_map(self, mapping: dict[str, str] | None) -> None:
         self._learned = dict(mapping or {})
@@ -1029,6 +1047,20 @@ class RadioButtonListener:
         if family != self._device_family:
             self._sound_agent_state = SoundAgentState()
         self._device_family = family
+
+    def set_extra_sessions(self, factory: Callable[[str], PcLinkSession | None] | None) -> None:
+        """Serve the other stereos too (factory: USB location -> session).
+
+        Restarts the reader when it is running, so the change takes effect.
+        """
+        if factory is self._extra_session:
+            return
+        was_running = self.running
+        if was_running:
+            self.stop()
+        self._extra_session = factory
+        if was_running:
+            self.start()
 
     @property
     def active_profile(self) -> DeviceProfile:
@@ -1153,6 +1185,8 @@ class RadioButtonListener:
                     self._on_error("Philips Audio Set nao encontrado para botoes.")
                     return
                 handle = dev.open()
+                self.primary_location = usb_location(dev)
+                extras = self._open_extras(ctx, self.primary_location)
             try:
                 try:
                     handle.claimInterface(self._profile.control_interface)
@@ -1231,6 +1265,10 @@ class RadioButtonListener:
                             self._last_unknown_report_time = now
                             self._on_event("Relatorio HID desconhecido", data)
             finally:
+                self._stop.set()  # the other stereos stop with the first one
+                for thread in extras:
+                    thread.join(timeout=2)
+                self.extra_locations = []
                 try:
                     handle.releaseInterface(self._profile.control_interface)
                 except Exception:
@@ -1239,6 +1277,97 @@ class RadioButtonListener:
                 ctx.close()
         except Exception as exc:
             self._on_error(str(exc))
+
+    # ----- the other stereos (Surround Link) -----
+
+    def _open_extras(self, ctx, primary: str) -> list[threading.Thread]:
+        """Open every other stereo and serve each one in its own thread."""
+        factory = self._extra_session
+        self.extra_locations = []
+        if factory is None:
+            return []
+        threads: list[threading.Thread] = []
+        for dev, profile in _find_all_devices(ctx):
+            location = usb_location(dev)
+            if location == primary or location in self.extra_locations:
+                continue
+            try:
+                session = factory(location)
+                if session is None:
+                    continue
+                handle = dev.open()
+            except Exception as exc:  # noqa: BLE001
+                self._on_event(f"PC Link: radio {location}: nao abriu ({exc})", b"")
+                continue
+            self.extra_locations.append(location)
+            thread = threading.Thread(
+                target=self._serve_extra,
+                args=(handle, profile, location, session),
+                name=f"PhilipsRadio {location}",
+                daemon=True,
+            )
+            thread.start()
+            threads.append(thread)
+        return threads
+
+    def _serve_extra(self, handle, profile: DeviceProfile, location: str, session: PcLinkSession) -> None:
+        """Answer one more stereo: display text, PC commands, Sound Agent."""
+        sound_state = SoundAgentState()
+        next_poll = 0.0
+
+        def report(messages: list[str]) -> None:
+            for message in messages:
+                if message and ("falha" in message or "pausadas" in message or "canal" in message):
+                    self._on_event(message.replace("PC Link:", f"PC Link: radio {location}:", 1), b"")
+
+        try:
+            try:
+                handle.claimInterface(profile.control_interface)
+            except usb1.USBError:
+                pass
+            session.on_activation(mailbox_installed=False)
+            while not self._stop.is_set():
+                try:
+                    data = bytes(handle.interruptRead(
+                        profile.interrupt_endpoint, profile.interrupt_packet_size, timeout=250,
+                    ))
+                except usb1.USBErrorTimeout:
+                    data = b""
+                except usb1.USBError as exc:
+                    self._on_event(f"PC Link: radio {location}: leitura parou ({exc})", b"")
+                    return
+                now = time.monotonic()
+                if now >= next_poll:
+                    next_poll = now + 0.2
+                    try:
+                        report(session.poll_events(handle))
+                    except Exception as exc:  # noqa: BLE001
+                        report([f"PC Link: falha ao avisar o aparelho: {exc}"])
+                    report(session.take_notes())
+                if not data:
+                    continue
+                if self._device_family == "MCM" and is_sound_agent_notification(data):
+                    if not self._safe_mode:
+                        try:
+                            handle_mcm_notification(handle, data, state=sound_state)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    continue
+                if not is_pc_link_request(data):
+                    continue
+                if not self._buttons_enabled and data[1] < 0x40 and data[1] not in (0x22, 0x23):
+                    continue
+                try:
+                    report([session.handle_request(handle, data) or ""])
+                except Exception as exc:  # noqa: BLE001
+                    report([f"PC Link: falha inesperada: {exc}"])
+                report(session.take_notes())
+        finally:
+            try:
+                handle.releaseInterface(profile.control_interface)
+            except Exception:  # noqa: BLE001
+                pass
+            handle.close()
 
 
 def send_media_key(vk_code: int) -> None:

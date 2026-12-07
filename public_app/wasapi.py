@@ -9,6 +9,7 @@ clients are declared here.
 from __future__ import annotations
 
 import ctypes
+import re
 from ctypes import POINTER, Structure, Union, byref, c_float, cast
 from ctypes.wintypes import BYTE, DWORD, WORD
 from dataclasses import dataclass
@@ -331,3 +332,65 @@ def is_muted(endpoint_id: str) -> bool:
 
 def set_muted(endpoint_id: str, muted: bool) -> None:
     _endpoint_volume(endpoint_id).SetMute(1 if muted else 0, None)
+
+
+# ----- which USB port an output is on -----
+
+class _DevPropKey(Structure):
+    _fields_ = [("fmtid", GUID), ("pid", DWORD)]
+
+
+_LOCATION_PATHS = ("{a45c254e-df1c-4efd-8020-67d146a850e0}", 37)  # DEVPKEY_Device_LocationPaths
+_USB_DEVICE_ID = re.compile(r"^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\\", re.IGNORECASE)
+_USB_PORT = re.compile(r"#USB\((\d+)\)")
+
+
+def usb_location_from(device_id: str, location_path: str) -> str | None:
+    """USB device id + its location path -> '0471:0111@3.2'.
+
+    ('USB/VID_0471&PID_0111/...', '...#USBROOT(0)#USB(3)#USB(2)', with
+    backslashes in the real id.)
+    """
+    match = _USB_DEVICE_ID.match(device_id or "")
+    ports = _USB_PORT.findall(location_path or "")
+    if not match or not ports:
+        return None
+    return f"{match.group(1).lower()}:{match.group(2).lower()}@{'.'.join(ports)}"
+
+
+def endpoint_usb_location(endpoint_id: str) -> str | None:
+    """USB id and port path of the device behind an output, or None.
+
+    Same format as philips_pc_link_core.usb_location(), which reads it from
+    libusb, so an output can be paired with its stereo's control channel.
+    """
+    try:
+        cfg = ctypes.WinDLL("cfgmgr32")
+        node = DWORD()
+        if cfg.CM_Locate_DevNodeW(byref(node), "SWD\\MMDEVAPI\\" + endpoint_id, 0):
+            return None
+        key = _DevPropKey()
+        key.fmtid = GUID(_LOCATION_PATHS[0])
+        key.pid = _LOCATION_PATHS[1]
+        for _ in range(4):  # endpoint -> USB audio function -> USB device
+            parent = DWORD()
+            if cfg.CM_Get_Parent(byref(parent), node.value, 0):
+                return None
+            node = parent
+            name = ctypes.create_unicode_buffer(400)
+            if cfg.CM_Get_Device_IDW(node.value, name, 400, 0):
+                return None
+            if not _USB_DEVICE_ID.match(name.value):
+                continue
+            kind, size = DWORD(), DWORD(0)
+            cfg.CM_Get_DevNode_PropertyW(node.value, byref(key), byref(kind), None, byref(size), 0)
+            if not size.value:
+                return None
+            buffer = ctypes.create_string_buffer(size.value)
+            if cfg.CM_Get_DevNode_PropertyW(node.value, byref(key), byref(kind), buffer, byref(size), 0):
+                return None
+            first_path = buffer.raw.decode("utf-16-le", "ignore").split("\0")[0]
+            return usb_location_from(name.value, first_path)
+    except Exception:  # noqa: BLE001
+        return None
+    return None

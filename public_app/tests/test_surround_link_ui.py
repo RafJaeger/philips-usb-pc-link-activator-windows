@@ -323,6 +323,31 @@ class SurroundLinkPanelTests(unittest.TestCase):
         self.assertFalse(panel.active)
         self.assertEqual(panel.state_label.text(), "Nenhum radio para tocar")
 
+    def test_display_text_is_saved_without_touching_the_audio(self):
+        settings = FakeSettings()
+        panel = self.panel(3, settings=settings)
+        panel._on_mode("5.1")
+        panel.start()
+        signals = []
+        panel.displays_changed.connect(lambda: signals.append(1))
+        updates = len(panel._engine.updates)
+        panel._rows[2].display_edit.setText("Subwoofer")
+        self.assertEqual(panel.config.radios[2].display, "Subwoofer")
+        self.assertEqual(panel.display_texts(), {"ph2": "Subwoofer"})
+        self.assertTrue(signals)
+        self.assertIn('"display": "Subwoofer"', settings.values["surround_link"])
+        self.assertEqual(len(panel._engine.updates), updates)  # no audio rebuild
+
+    def test_fill_writes_what_each_radio_does(self):
+        panel = self.panel(3)
+        panel._on_mode("5.1")
+        panel._rows[1].enabled_box.setChecked(False)
+        panel.fill_display_button.click()
+        texts = [r.display for r in panel.config.radios]
+        self.assertEqual(texts[0], "FRENTE")
+        self.assertEqual(texts[1], "")  # switched off: left alone
+        self.assertNotIn("ph1", panel.display_texts())
+
 
 if __name__ == "__main__":
     unittest.main()
