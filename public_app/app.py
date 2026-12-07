@@ -656,8 +656,8 @@ class MainWindow(QMainWindow):
             "Som: o volume do Windows funciona na saida Philips; o equalizador do Sound Agent "
             "e os graves/agudos do radio ficam na pagina Som.\n"
             "Controle: botoes do radio e do controle remoto viram comandos do Windows.\n"
-            "Surround Link: varios radios no USB tocando juntos, em estereo, 5.1, 7.1 ou do seu jeito. Cada radio pode mostrar um texto proprio no visor. "
-            "Precisa do VB-CABLE, que a propria pagina ajuda a instalar.",
+            "Surround Link: varios radios no USB tocando juntos, em estereo, 5.1, 7.1 ou do seu jeito. Cada radio pode ter um texto proprio no visor, e da para usar tambem som que nao e Philips ligado no P2 do PC. "
+            "Precisa do VB-CABLE, que a propria pagina baixa e instala.",
         )
 
     # ----- size and density -----

@@ -182,9 +182,14 @@ long free text) scrolls; clock, PC, internet and notices stay still. Notices
 ## Surround Link
 
 A separate tab that joins up to 10 Philips stereos on USB into one home
-theater. Windows plays to VB-CABLE (not bundled; the tab links to its download
-page and the user installs it), the app reads that virtual 5.1/7.1 output and
-sends each channel to the right stereo.
+theater. Windows plays to VB-CABLE, the app reads that virtual 5.1/7.1 output
+and sends each channel to the right stereo. VB-CABLE is not bundled: the
+"Instalar VB-CABLE" button downloads the driver pack from vb-audio.com, checks
+that the setup is signed by VB-Audio and runs it (Windows asks first). The
+cable is then used as the source, and when Surround Link starts it is put in
+7.1 by itself: that is only the way in and carries stereo, 5.1 and 7.1, while
+the mode picked in step 2 decides how the stereos play.
+"Usar outra fonte de som" still lets you pick any other output by hand.
 
 - Modes: all stereos playing the same music, 5.1, 7.1, 9.1, 7.1.4 or a custom
   layout. Each stereo has a left and a right speaker, and each can take any
@@ -195,8 +200,15 @@ sends each channel to the right stereo.
 - Display text per stereo: while Surround Link plays, each stereo can show
   its own text (for example "L R", "SUBWOOFER", "SURROUND") instead of the
   song. Every stereo on USB is served, not only the first one.
+- Other stereos too: "Adicionar radio nao Philips" adds any other output of
+  the PC (front or back jack, a keyboard or USB sound card) as one more
+  stereo. An output set to 5.1/7.1 is offered per connector (green, orange,
+  black, grey), each one a stereo of its own. Bluetooth lags too much to
+  stay in sync.
 - Bass management with a linear-phase crossover for the sub, so the sub and the
-  other speakers stay in time.
+  other speakers stay in time. The crossover is 120 Hz by default (40 to
+  250 Hz). "Grave em todas as caixas" (off by default) keeps the bass in the
+  other speakers too, and the sub adds to it.
 - Stereo sources are spread to the surround speakers (Pro Logic style), and the
   stereos are kept in sync with each other by small rate corrections.
 - Volume stays on the Windows volume while Surround Link is on.

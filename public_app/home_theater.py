@@ -114,6 +114,37 @@ def channel_names(mask: int, count: int) -> list[str]:
     return names
 
 
+_JACKS = {
+    ("FL", "FR"): "frente (conector verde)",
+    ("C", "LFE"): "centro e sub (conector laranja)",
+    ("BL", "BR"): "traseira (conector preto)",
+    ("SL", "SR"): "lateral (conector cinza)",
+}
+
+
+def output_jacks(mask: int, count: int) -> list[tuple[int, str]]:
+    """Connectors of a 5.1/7.1 output: (first channel, name) per stereo pair."""
+    if count <= 2:
+        return []
+    names = channel_names(mask, count)
+    has_back = "BL" in names
+    jacks = []
+    for offset in range(0, count - 1, 2):
+        pair = (names[offset], names[offset + 1])
+        if pair == ("SL", "SR") and not has_back:
+            label = "traseira (conector preto)"
+        else:
+            label = _JACKS.get(pair, f"canais {offset + 1} e {offset + 2}")
+        jacks.append((offset, label))
+    return jacks
+
+
+def _offset_from(value) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 0 <= value < 16 else None
+
+
 def describe_source(mask: int, count: int) -> str:
     names = set(channel_names(mask, count))
     if count == 1:
@@ -151,6 +182,14 @@ class RadioConfig:
     right: BoxConfig = field(default_factory=BoxConfig)
     enabled: bool = True
     display: str = ""  # fixed text on this stereo's display; empty = the music
+    # Not a Philips: one connector of a 5.1/7.1 output (first of its two
+    # channels). None = the whole output, as a plain stereo.
+    channel_offset: int | None = None
+
+    @property
+    def key(self) -> tuple[str, int | None]:
+        """What the stereo plays on: output plus connector."""
+        return (self.endpoint_id, self.channel_offset)
 
     def boxes(self) -> tuple[BoxConfig, BoxConfig]:
         return (self.left, self.right)
@@ -200,7 +239,10 @@ class TheaterConfig:
     radios: list[RadioConfig] = field(default_factory=list)
     upmix: bool = True  # stereo sources -> Pro Logic style surround
     bass_management: bool = True
-    crossover_hz: int = 80
+    crossover_hz: int = 120  # mini system speakers hold up to about 120 Hz
+    # The boxes keep their own bass and the sub adds to it (a receiver's
+    # "large" speakers). Off: below the crossover only the sub plays.
+    full_range: bool = False
     lfe_gain_db: float = 0.0
     auto_distance: bool = True  # delay and level from the room map
     source_id: str = ""
@@ -227,6 +269,7 @@ class TheaterConfig:
                         right=_box_from(item.get("right")),
                         enabled=bool(item.get("enabled", True)),
                         display=str(item.get("display") or "")[:DISPLAY_MAX_CHARS],
+                        channel_offset=_offset_from(item.get("channel_offset")),
                     )
                 )
             except (KeyError, TypeError):
@@ -235,11 +278,13 @@ class TheaterConfig:
         for key in ("mode", "source_id"):
             if isinstance(data.get(key), str):
                 setattr(config, key, data[key])
-        for key in ("upmix", "bass_management", "auto_distance"):
+        for key in ("upmix", "bass_management", "auto_distance", "full_range"):
             if key in data:
                 setattr(config, key, bool(data[key]))
+        if "full_range" not in data and data.get("crossover_hz") == 80:
+            data["crossover_hz"] = 120  # saved before 0.7.3 with the old default
         try:
-            config.crossover_hz = int(min(250, max(40, int(data.get("crossover_hz", 80)))))
+            config.crossover_hz = int(min(250, max(40, int(data.get("crossover_hz", 120)))))
             config.lfe_gain_db = float(min(10.0, max(-20.0, float(data.get("lfe_gain_db", 0.0)))))
         except (TypeError, ValueError):
             pass
@@ -687,6 +732,7 @@ class Renderer:
         self.matrix = build_matrix(self.source, roles, config.upmix)
         self.has_sub = "SUB" in roles
         self.crossover = bool(config.bass_management and self.has_sub)
+        self.full_range = config.full_range
         self.lfe_gain = 10 ** (config.lfe_gain_db / 20)
 
         # Pro Logic surround delay (~10 ms) and extra delay for the backs.
@@ -765,8 +811,9 @@ class Renderer:
         if self.fir is not None:
             low = self.fir.process(roles)
             aligned = self._align.process(roles, [self.latency] * roles.shape[1])
-            high = aligned - low
-            # Every box loses its low end; the sub gets all of it plus the LFE.
+            # The sub gets the low end of every box plus the LFE. Small
+            # boxes lose it; full range boxes keep theirs too.
+            high = aligned if self.full_range else aligned - low
             sub = low[:, :-1].sum(axis=1) + low[:, -1]
             high[:, -1] = 0.0
             roles = high

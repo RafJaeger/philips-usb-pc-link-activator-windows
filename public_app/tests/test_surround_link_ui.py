@@ -139,8 +139,8 @@ class SurroundLinkPanelTests(unittest.TestCase):
         self.assertEqual((panel.config.radios[0].left.x, panel.config.radios[0].left.y), (x, y))
 
     def test_source_is_never_a_radio(self):
-        settings = FakeSettings({"surround_other_outputs": "1"})
-        panel = self.panel(1, settings=settings)
+        panel = self.panel(1)
+        panel.add_other_output("spk", "Alto-falantes (Realtek)", None)
         self.assertIn("spk", [r.endpoint_id for r in panel.config.radios])
         panel.source_combo.setCurrentIndex(panel.source_combo.findData("spk"))
         self.assertNotIn("spk", [r.endpoint_id for r in panel.config.radios])
@@ -347,6 +347,135 @@ class SurroundLinkPanelTests(unittest.TestCase):
         self.assertEqual(texts[0], "FRENTE")
         self.assertEqual(texts[1], "")  # switched off: left alone
         self.assertNotIn("ph1", panel.display_texts())
+
+    def test_other_outputs_are_offered_by_connector(self):
+        panel = self.panel(1)
+        wasapi.list_outputs = lambda: outputs(1) + [
+            wasapi.Endpoint("g510", "Alto-falantes (G510s Gaming Keyboard)", 2, 48000, 0x3),
+            wasapi.Endpoint("rtk", "Alto-falantes (Placa-mae)", 8, 48000, 0x63F),
+        ]
+        panel.refresh_devices()
+        names = [text for text, *_ in panel.other_output_choices()]
+        self.assertIn("Alto-falantes (G510s Gaming Keyboard)", names)
+        self.assertIn("Alto-falantes (Placa-mae): frente (conector verde)", names)
+        self.assertIn("Alto-falantes (Placa-mae): lateral (conector cinza)", names)
+        self.assertEqual(len([n for n in names if "Placa-mae" in n]), 4)
+        self.assertFalse(any("CABLE" in n or "Philips" in n for n in names))  # source and Philips stay out
+
+        panel.add_other_output("g510", "Alto-falantes (G510s Gaming Keyboard)", None)
+        panel.add_other_output("rtk", "Realtek - frente", 0)
+        panel.add_other_output("rtk", "Realtek - traseira", 4)
+        panel.add_other_output("rtk", "Realtek - traseira", 4)  # twice: ignored
+        self.assertEqual([r.key for r in panel.config.radios],
+                         [("ph0", None), ("g510", None), ("rtk", 0), ("rtk", 4)])
+        self.assertTrue(all(b.role != "OFF" for r in panel.config.radios for b in r.boxes()))
+        row = panel._rows[2]
+        self.assertTrue(row.display_edit.isHidden())  # no display on a PC output
+        panel.refresh_devices()  # still there after the next scan
+        self.assertEqual(len(panel.config.radios), 4)
+        panel._remove_radio(1)
+        panel.refresh_devices()
+        self.assertNotIn(("g510", None), [r.key for r in panel.config.radios])  # not added back
+
+    def test_connector_needs_a_multichannel_output(self):
+        panel = self.panel(1)
+        panel.add_other_output("rtk", "Realtek - traseira", 4)
+        panel.start()
+        panel._engine.status_value.radios[1] = RadioStatus("Realtek - traseira", False,
+            error="a saida esta com 2 canais no Windows. Para usar esse conector, deixe ela em 5.1 ou 7.1")
+        panel._poll_status()
+        self.assertIn("5.1 ou 7.1", panel._rows[1].state_label.text())
+
+    # ----- the VB-CABLE card -----
+
+    def test_no_cable_offers_to_install_it(self):
+        panel = self.panel(2, cable=False)
+        self.assertEqual(panel.config.source_id, "")
+        self.assertIn("Falta instalar", panel.cable_title.text())
+        self.assertEqual(panel.cable_button.text(), "Instalar VB-CABLE")
+        self.assertFalse(panel.cable_button.isHidden())
+        self.assertTrue(panel.source_combo.isHidden())  # nothing to pick by hand
+
+    def test_cable_in_7_1_is_ready_and_used(self):
+        panel = self.panel(2)
+        self.assertEqual(panel.config.source_id, "cable")
+        self.assertEqual(panel.cable_title.text(), "VB-CABLE pronto")
+        self.assertTrue(panel.cable_button.isHidden())
+
+    def stereo_cable(self, takes: bool):
+        cable = {"channels": 2, "mask": 0x3}
+        calls = []
+
+        def listing():
+            return outputs(1, cable=False) + [wasapi.Endpoint(
+                "cable", "CABLE Input (VB-Audio Virtual Cable)", cable["channels"], 48000, cable["mask"])]
+
+        def set_7_1(endpoint_id):
+            calls.append(endpoint_id)
+            if takes:
+                cable.update(channels=8, mask=0x63F)
+
+        saved = wasapi.set_surround_7_1
+        wasapi.set_surround_7_1 = set_7_1
+        self.addCleanup(setattr, wasapi, "set_surround_7_1", saved)
+        wasapi.list_outputs = listing
+        panel = ui_surround_link.SurroundLinkPanel(FakeSettings())
+        panel.refresh_devices()
+        panel._on_mode("5.1")
+        return panel, calls
+
+    def test_stereo_cable_goes_to_7_1_by_itself_on_start(self):
+        panel, calls = self.stereo_cable(takes=True)
+        self.assertEqual(panel.cable_title.text(), "VB-CABLE pronto")
+        self.assertTrue(panel.cable_button.isHidden())  # nothing to click
+        self.assertEqual(calls, [])  # not touched before the user turns it on
+        panel.start()
+        self.assertEqual(calls, ["cable"])
+        self.assertEqual(panel._engine.configs[-1].source_id, "cable")
+        self.assertEqual(panel.config.mode, "5.1")  # the mode is still the user's
+
+    def test_7_1_that_did_not_take_shows_the_manual_way(self):
+        panel, calls = self.stereo_cable(takes=False)
+        panel.start()
+        self.assertTrue(panel._surround_failed)
+        self.assertFalse(panel.sound_button.isHidden())
+        self.assertEqual(panel.cable_button.text(), "Tentar de novo")
+        panel.stop()
+        panel.start()
+        self.assertEqual(calls, ["cable"])  # not tried again on every start
+        panel._on_cable_button()
+        self.assertEqual(calls, ["cable", "cable"])
+
+    def test_other_source_by_hand(self):
+        settings = FakeSettings()
+        panel = self.panel(2, settings=settings)
+        panel.other_source_box.setChecked(True)
+        self.assertFalse(panel.source_combo.isHidden())
+        self.assertEqual(settings.values[ui_surround_link.OTHER_SOURCE_KEY], "1")
+        panel.source_combo.setCurrentIndex(panel.source_combo.findData("spk"))
+        self.assertEqual(panel.config.source_id, "spk")
+        panel.other_source_box.setChecked(False)
+        self.assertEqual(panel.config.source_id, "cable")  # back to the cable
+        self.assertTrue(panel.source_combo.isHidden())
+
+    def test_source_picked_before_0_7_3_is_kept(self):
+        old = ht.TheaterConfig(source_id="spk")
+        settings = FakeSettings({"surround_link": old.to_json()})
+        panel = self.panel(1, settings=settings)
+        self.assertEqual(panel.config.source_id, "spk")
+        self.assertTrue(panel.other_source_box.isChecked())
+        fresh = self.panel(1)  # a new user goes straight to the cable
+        self.assertEqual(fresh.config.source_id, "cable")
+        self.assertFalse(fresh.other_source_box.isChecked())
+
+    def test_bass_in_every_box_is_off_until_asked(self):
+        panel = self.panel(2)
+        self.assertFalse(panel.full_range_box.isChecked())
+        self.assertEqual(panel.crossover_spin.value(), 120)
+        panel.full_range_box.setChecked(True)
+        self.assertTrue(panel.config.full_range)
+        panel.bass_box.setChecked(False)
+        self.assertFalse(panel.full_range_box.isEnabled())
 
 
 if __name__ == "__main__":

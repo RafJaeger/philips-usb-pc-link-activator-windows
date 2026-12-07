@@ -205,5 +205,41 @@ class ExtraRadioTests(unittest.TestCase):
         listener._thread.join()
 
 
+class ConnectorTests(unittest.TestCase):
+    def test_connectors_of_7_1_and_5_1(self):
+        self.assertEqual([label for _o, label in ht.output_jacks(0x63F, 8)], [
+            "frente (conector verde)", "centro e sub (conector laranja)",
+            "traseira (conector preto)", "lateral (conector cinza)"])
+        self.assertEqual(ht.output_jacks(0x3F, 6)[2], (4, "traseira (conector preto)"))
+        self.assertEqual(ht.output_jacks(0x3, 2), [])
+
+    def test_connector_is_saved(self):
+        config = ht.TheaterConfig(radios=[ht.RadioConfig("a", "PC", channel_offset=4)])
+        self.assertEqual(ht.TheaterConfig.from_json(config.to_json()).radios[0].channel_offset, 4)
+        bad = '{"radios":[{"endpoint_id":"a","channel_offset":"x"}]}'
+        self.assertIsNone(ht.TheaterConfig.from_json(bad).radios[0].channel_offset)
+
+    def test_connector_stream_writes_only_its_channels(self):
+        import ctypes
+        import numpy as np
+
+        stream = wasapi.RenderStream.__new__(wasapi.RenderStream)
+        stream.channels, stream.offset, stream._started = 8, 4, True
+        buffer = (ctypes.c_float * (3 * 8))()
+
+        class Render:
+            def GetBuffer(self, _count):  # noqa: N802
+                return ctypes.addressof(buffer)
+
+            def ReleaseBuffer(self, _count, _flags):  # noqa: N802
+                pass
+
+        stream.render = Render()
+        stream.write(np.array([[0.5, -0.5]] * 3, dtype=np.float32))
+        frames = np.ctypeslib.as_array(buffer).reshape(3, 8)
+        self.assertTrue(np.all(frames[:, 4] == 0.5) and np.all(frames[:, 5] == -0.5))
+        self.assertEqual(np.count_nonzero(frames[:, [0, 1, 2, 3, 6, 7]]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

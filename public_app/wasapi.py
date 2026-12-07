@@ -253,24 +253,47 @@ class LoopbackCapture:
             pass
 
 
-class RenderStream:
-    """Plays float32 stereo on one output; Windows converts to its format."""
+DEFAULT_CHANNEL_MASKS = {1: 0x4, 2: 0x3, 4: 0x33, 6: 0x3F, 8: 0x63F}
 
-    def __init__(self, endpoint_id: str, buffer_ms: int = 120) -> None:
+
+class StereoOnlyOutput(OSError):
+    """The output is set to fewer channels than the chosen connector needs."""
+
+
+class RenderStream:
+    """Plays float32 stereo on one output; Windows converts to its format.
+
+    channel_offset: play on one connector of a 5.1/7.1 output only (its two
+    channels start there; the others get silence). Several streams on the
+    same output are mixed by Windows, so each connector can be its own stereo.
+    """
+
+    def __init__(self, endpoint_id: str, buffer_ms: int = 120, channel_offset: int | None = None) -> None:
         self.client = _activate(_device(endpoint_id))
         mix, _raw = _mix_format(self.client)
         self.rate = mix.rate
-        self.channels = 2
+        if channel_offset is None:
+            channels, mask, self.offset = 2, 0x3, 0
+        else:
+            channels = mix.channels
+            mask = mix.channel_mask or DEFAULT_CHANNEL_MASKS.get(channels, 0)
+            if channel_offset < 0 or channel_offset + 2 > channels:
+                raise StereoOnlyOutput(
+                    f"a saida esta com {channels} canais no Windows. "
+                    "Para usar esse conector, deixe ela em 5.1 ou 7.1"
+                )
+            self.offset = channel_offset
+        self.channels = channels
         fmt = WAVEFORMATEXTENSIBLE()
         fmt.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE
-        fmt.Format.nChannels = 2
+        fmt.Format.nChannels = channels
         fmt.Format.nSamplesPerSec = self.rate
         fmt.Format.wBitsPerSample = 32
-        fmt.Format.nBlockAlign = 8
-        fmt.Format.nAvgBytesPerSec = self.rate * 8
+        fmt.Format.nBlockAlign = 4 * channels
+        fmt.Format.nAvgBytesPerSec = self.rate * 4 * channels
         fmt.Format.cbSize = 22
         fmt.Samples.wValidBitsPerSample = 32
-        fmt.dwChannelMask = 0x3
+        fmt.dwChannelMask = mask
         fmt.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
         self._fmt = fmt
         self.client.Initialize(
@@ -296,7 +319,11 @@ class RenderStream:
         count = int(frames.shape[0])
         if count <= 0:
             return
-        data = np.ascontiguousarray(frames[:, :2], dtype=np.float32)
+        if self.channels == 2:
+            data = np.ascontiguousarray(frames[:, :2], dtype=np.float32)
+        else:
+            data = np.zeros((count, self.channels), dtype=np.float32)
+            data[:, self.offset : self.offset + 2] = frames[:, :2]
         pointer = self.render.GetBuffer(count)
         ctypes.memmove(pointer, data.ctypes.data, data.nbytes)
         self.render.ReleaseBuffer(count, 0)
@@ -394,3 +421,112 @@ def endpoint_usb_location(endpoint_id: str) -> str | None:
     except Exception:  # noqa: BLE001
         return None
     return None
+
+
+# ----- speaker setup (what "Configurar > 7.1 Surround" in the sound panel does) -----
+
+class _PropVariantU4(Structure):
+    _fields_ = [("vt", WORD), ("r1", WORD), ("r2", WORD), ("r3", WORD), ("value", DWORD), ("pad", DWORD * 3)]
+
+
+class _PropertyKey(Structure):
+    _fields_ = [("fmtid", GUID), ("pid", DWORD)]
+
+
+class IPolicyConfig(IUnknown):
+    """Windows 7+ policy config (not documented, used by the sound panel)."""
+
+    _iid_ = GUID("{f8679f50-850a-41cf-9c72-430f290290c8}")
+    _methods_ = [
+        COMMETHOD([], HRESULT, "GetMixFormat", (["in"], ctypes.c_wchar_p), (["in"], POINTER(ctypes.c_void_p))),
+        COMMETHOD([], HRESULT, "GetDeviceFormat", (["in"], ctypes.c_wchar_p), (["in"], ctypes.c_int),
+                  (["in"], POINTER(ctypes.c_void_p))),
+        COMMETHOD([], HRESULT, "ResetDeviceFormat", (["in"], ctypes.c_wchar_p)),
+        COMMETHOD([], HRESULT, "SetDeviceFormat", (["in"], ctypes.c_wchar_p), (["in"], ctypes.c_void_p),
+                  (["in"], ctypes.c_void_p)),
+        COMMETHOD([], HRESULT, "GetProcessingPeriod", (["in"], ctypes.c_wchar_p), (["in"], ctypes.c_int),
+                  (["in"], ctypes.c_void_p), (["in"], ctypes.c_void_p)),
+        COMMETHOD([], HRESULT, "SetProcessingPeriod", (["in"], ctypes.c_wchar_p), (["in"], ctypes.c_void_p)),
+        COMMETHOD([], HRESULT, "GetShareMode", (["in"], ctypes.c_wchar_p), (["in"], ctypes.c_void_p)),
+        COMMETHOD([], HRESULT, "SetShareMode", (["in"], ctypes.c_wchar_p), (["in"], ctypes.c_void_p)),
+        COMMETHOD([], HRESULT, "GetPropertyValue", (["in"], ctypes.c_wchar_p), (["in"], ctypes.c_int),
+                  (["in"], POINTER(_PropertyKey)), (["in"], POINTER(_PropVariantU4))),
+        COMMETHOD([], HRESULT, "SetPropertyValue", (["in"], ctypes.c_wchar_p), (["in"], ctypes.c_int),
+                  (["in"], POINTER(_PropertyKey)), (["in"], POINTER(_PropVariantU4))),
+    ]
+
+
+_POLICY_CONFIG_CLIENT = GUID("{870af99c-171d-4f9e-af0d-e63df40c2bc9}")
+_PHYSICAL_SPEAKERS = ("{1da5d803-d492-4edd-8c23-e0c0ffee7f0e}", 3)  # PKEY_AudioEndpoint_PhysicalSpeakers
+SURROUND_7_1 = 0x63F
+
+
+def _policy_config():
+    comtypes.CoInitialize()
+    return comtypes.CoCreateInstance(_POLICY_CONFIG_CLIENT, IPolicyConfig, comtypes.CLSCTX_ALL)
+
+
+def _speakers_key() -> _PropertyKey:
+    key = _PropertyKey()
+    key.fmtid = GUID(_PHYSICAL_SPEAKERS[0])
+    key.pid = _PHYSICAL_SPEAKERS[1]
+    return key
+
+
+def device_format(endpoint_id: str) -> MixFormat:
+    """The format the device itself runs at (the sound panel's choice)."""
+    policy = _policy_config()
+    pointer = ctypes.c_void_p()
+    policy.GetDeviceFormat(endpoint_id, 0, ctypes.byref(pointer))
+    try:
+        raw = cast(pointer, POINTER(WAVEFORMATEX)).contents
+        mask = 0
+        if raw.wFormatTag == WAVE_FORMAT_EXTENSIBLE and raw.cbSize >= 22:
+            mask = int(cast(pointer, POINTER(WAVEFORMATEXTENSIBLE)).contents.dwChannelMask)
+        return MixFormat(int(raw.nChannels), int(raw.nSamplesPerSec), int(raw.wBitsPerSample),
+                         raw.wFormatTag == WAVE_FORMAT_IEEE_FLOAT, mask)
+    finally:
+        _ole32.CoTaskMemFree(pointer)
+
+
+def physical_speakers(endpoint_id: str) -> int:
+    value = _PropVariantU4()
+    _policy_config().GetPropertyValue(endpoint_id, 0, byref(_speakers_key()), byref(value))
+    return int(value.value) if value.vt == 19 else 0  # VT_UI4
+
+
+def set_surround_7_1(endpoint_id: str) -> None:
+    """Set an output to 7.1, like Configurar > 7.1 Surround in the sound panel."""
+    policy = _policy_config()
+    pointer = ctypes.c_void_p()
+    policy.GetDeviceFormat(endpoint_id, 0, ctypes.byref(pointer))
+    try:
+        current = cast(pointer, POINTER(WAVEFORMATEX)).contents
+        rate, bits = int(current.nSamplesPerSec), int(current.wBitsPerSample)
+        if current.wFormatTag == WAVE_FORMAT_EXTENSIBLE and current.cbSize >= 22:
+            ext = cast(pointer, POINTER(WAVEFORMATEXTENSIBLE)).contents
+            # A copy: the field points into memory freed below.
+            subformat = GUID.from_buffer_copy(bytes(ext.SubFormat))
+            valid = int(ext.Samples.wValidBitsPerSample) or bits
+        else:
+            float_samples = current.wFormatTag == WAVE_FORMAT_IEEE_FLOAT
+            subformat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT if float_samples else KSDATAFORMAT_SUBTYPE_PCM
+            valid = bits
+    finally:
+        _ole32.CoTaskMemFree(pointer)
+    fmt = WAVEFORMATEXTENSIBLE()
+    fmt.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE
+    fmt.Format.nChannels = 8
+    fmt.Format.nSamplesPerSec = rate
+    fmt.Format.wBitsPerSample = bits
+    fmt.Format.nBlockAlign = 8 * bits // 8
+    fmt.Format.nAvgBytesPerSec = rate * fmt.Format.nBlockAlign
+    fmt.Format.cbSize = 22
+    fmt.Samples.wValidBitsPerSample = valid
+    fmt.dwChannelMask = SURROUND_7_1
+    fmt.SubFormat = subformat
+    speakers = _PropVariantU4()
+    speakers.vt = 19  # VT_UI4
+    speakers.value = SURROUND_7_1
+    policy.SetPropertyValue(endpoint_id, 0, byref(_speakers_key()), byref(speakers))
+    policy.SetDeviceFormat(endpoint_id, byref(fmt), byref(fmt))

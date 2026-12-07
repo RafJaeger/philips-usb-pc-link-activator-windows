@@ -383,7 +383,12 @@ class HomeTheaterEngine:
             if out.stream is not None or not out.radio.enabled or now < out.next_retry:
                 continue
             try:
-                out.stream = wasapi.RenderStream(out.radio.endpoint_id)
+                if out.radio.channel_offset is None:
+                    out.stream = wasapi.RenderStream(out.radio.endpoint_id)
+                else:
+                    out.stream = wasapi.RenderStream(
+                        out.radio.endpoint_id, channel_offset=out.radio.channel_offset
+                    )
                 out.resampler = ht.DriftResampler(
                     2, rate, out.stream.rate, int(rate * FIFO_MS / 1000), int(rate * DEVICE_MS / 1000)
                 )
@@ -398,10 +403,10 @@ class HomeTheaterEngine:
 
     def _sync_outputs(self, outputs: list[_Output], config: ht.TheaterConfig, rate: int) -> list[_Output]:
         """Keep streams of stereos that stay, open new ones, close removed ones."""
-        old = {o.radio.endpoint_id: o for o in outputs}
+        old = {o.radio.key: o for o in outputs}
         fresh: list[_Output] = []
         for i, radio in enumerate(config.radios):
-            out = old.pop(radio.endpoint_id, None)
+            out = old.pop(radio.key, None)
             if out is None:
                 out = _Output(radio, i)
             out.radio, out.index = radio, i

@@ -243,8 +243,8 @@ class AppModeTests(unittest.TestCase):
             window.display_checkbox.setChecked(False)
             panel = window.surround_panel
             panel.config.radios = [
-                ht.RadioConfig("ph0", "Philips", display="L R"),
-                ht.RadioConfig("ph1", "Philips", display="Subwoofer"),
+                ht.RadioConfig("ph0", "Philips Audio Set", display="L R"),
+                ht.RadioConfig("ph1", "Philips Audio Set (2)", display="Subwoofer"),
             ]
             panel._engine = SimpleNamespace(running=True)  # Surround Link playing
             window._sync_surround_displays()

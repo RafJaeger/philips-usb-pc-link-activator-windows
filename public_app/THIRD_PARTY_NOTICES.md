@@ -11,7 +11,10 @@ This project uses:
   pocketfft code (BSD 3-Clause); their license texts ship inside the app in
   `numpy-*.dist-info/licenses`.
 - VB-CABLE (VB-Audio Software, https://vb-audio.com/Cable/) is NOT bundled.
-  Surround Link only links to its download page; the user installs it.
+  When the user clicks "Instalar VB-CABLE", Surround Link downloads the
+  official driver pack from download.vb-audio.com, checks that the setup is
+  signed by VB-Audio and runs it. VB-CABLE is donationware by VB-Audio; the
+  app credits it on the Surround Link tab.
 - A libwdi/Zadig-generated WinUSB driver package for the validated Philips
   control interface.
 

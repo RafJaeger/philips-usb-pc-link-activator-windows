@@ -151,6 +151,26 @@ class RendererTests(unittest.TestCase):
         f = np.fft.rfftfreq(len(out) - 5000, 1 / 48000)
         self.assertLess(spec_sub[f > 400].mean(), spec_sub[f < 50].mean() * 0.01)
 
+    def test_bass_in_every_box_keeps_the_lows_in_the_box(self):
+        config = config_for("5.1", 3)
+        config.auto_distance = False
+        config.full_range = True
+        r = ht.Renderer(config, ["FL", "FR", "C", "LFE", "SL", "SR"], 48000)
+        x = np.zeros((48000, 6))
+        x[:, 2] = np.sin(2 * np.pi * 50 * np.arange(48000) / 48000) * 0.1  # 50 Hz in the centre
+        out = np.concatenate([r.process(x[i : i + 480]) for i in range(0, 48000, 480)])
+        centre_box, sub_box = 4, 5
+        self.assertGreater(np.max(np.abs(out[5000:, centre_box])), 0.09)  # the box still plays it
+        self.assertGreater(np.max(np.abs(out[5000:, sub_box])), 0.05)  # and the sub adds to it
+        self.assertFalse(ht.TheaterConfig().full_range)
+        self.assertTrue(ht.TheaterConfig.from_json('{"full_range": true}').full_range)
+
+    def test_old_default_crossover_moves_to_120(self):
+        self.assertEqual(ht.TheaterConfig.from_json('{"crossover_hz": 80}').crossover_hz, 120)
+        self.assertEqual(ht.TheaterConfig.from_json('{"crossover_hz": 100}').crossover_hz, 100)
+        again = ht.TheaterConfig(crossover_hz=80)  # chosen after 0.7.3: stays
+        self.assertEqual(ht.TheaterConfig.from_json(again.to_json()).crossover_hz, 80)
+
     def test_distance_delays_the_closer_boxes(self):
         boxes = [ht.BoxConfig("FL", 0, 3.43), ht.BoxConfig("FR", 0, 1.715)]
         self.assertEqual(ht.distance_delays(boxes, 48000), [0, 240])

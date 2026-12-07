@@ -12,8 +12,8 @@ from __future__ import annotations
 import math
 import subprocess
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QSizePolicy,
     QSlider,
@@ -35,11 +36,10 @@ from PySide6.QtWidgets import (
 import home_theater as ht
 from theme import ACCENT, LED_OFF, LED_ON, LED_WAIT, MUTED, PANEL, PANEL_EDGE, TEXT
 
-VB_CABLE_URL = "https://vb-audio.com/Cable/"
+OTHER_SOURCE_KEY = "surround_other_source"
 SETTINGS_KEY = "surround_link"
 PREVIOUS_DEFAULT_KEY = "surround_previous_default"  # output to give back on stop
 OUR_DEFAULT_KEY = "surround_our_default"  # the output we switched Windows to
-OTHERS_KEY = "surround_other_outputs"
 AUTOSTART_KEY = "surround_autostart"
 
 # Colour of each kind of box on the room map.
@@ -386,12 +386,18 @@ class RadioRow(QFrame):
         super().__init__()
         self.index = index
         self.radio = radio
+        self.is_philips = _is_philips_name(radio.name)
         self.setObjectName("radioRow")
         self.enabled_box = QCheckBox()
         self.enabled_box.setChecked(radio.enabled)
         self.enabled_box.setToolTip("Usar este radio")
         self.name_label = QLabel(f"Radio {index + 1}  ·  {radio.name}")
         self.name_label.setObjectName("radioName")
+        self.name_label.setToolTip(radio.name)
+        # Long names (a PC output plus its connector) are cut, never wrapped:
+        # wrapping breaks the row height in the scrolling page.
+        self.name_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.name_label.setMinimumWidth(80)
         self.state_label = QLabel()
         self.state_label.setObjectName("fieldHelp")
         self.remove_button = QPushButton("Remover")
@@ -439,10 +445,10 @@ class RadioRow(QFrame):
         display_caption.setObjectName("sideLabel")
         self.display_edit = QLineEdit(radio.display)
         self.display_edit.setMaxLength(ht.DISPLAY_MAX_CHARS)
-        self.display_edit.setPlaceholderText("Vazio: mostra a musica")
+        self.display_edit.setPlaceholderText("Em branco mostra a musica")
         self.display_edit.setToolTip(
-            "O que aparece no visor deste radio enquanto o Surround Link esta ligado. "
-            "Ex.: L R, SUBWOOFER, SURROUND. Texto maior que o visor passa rolando."
+            "Texto que aparece na tela deste radio com o Surround Link ligado. "
+            "Se nao couber, ele vai rolando."
         )
         self.display_edit.textChanged.connect(self._on_display)
         display_line = QHBoxLayout()
@@ -455,7 +461,11 @@ class RadioRow(QFrame):
         layout.setSpacing(8)
         layout.addLayout(top)
         layout.addLayout(sides)
-        layout.addLayout(display_line)
+        if self.is_philips:  # only a Philips has a display the app can write to
+            layout.addLayout(display_line)
+        else:
+            display_caption.hide()
+            self.display_edit.hide()
         self.setLayout(layout)
         self.enabled_box.toggled.connect(self._on_enabled)
         self._sync_enabled()
@@ -499,7 +509,8 @@ class RadioRow(QFrame):
 
     def set_state(self, text: str, color: str, present: bool = True) -> None:
         self.state_label.setText(f"<span style='color:{color}'>●</span> {text}")
-        self.remove_button.setVisible(not present)
+        # Other outputs were added by hand: they can always be taken out.
+        self.remove_button.setVisible(not present or not self.is_philips)
 
     def set_testable(self, on: bool) -> None:
         for test in self.tests:
@@ -519,6 +530,8 @@ class SurroundLinkPanel(QWidget):
     message = Signal(str)
     active_changed = Signal(bool)  # playing or not (the app moves the volume keys)
     displays_changed = Signal()  # text for the stereos' displays
+    _install_step = Signal(str)
+    _install_done = Signal(bool, str)
     _engine_log = Signal(str)
 
     def __init__(self, settings) -> None:
@@ -534,8 +547,12 @@ class SurroundLinkPanel(QWidget):
         self._listed = False  # outputs are listed when the tab shows
         self._output_check = 0
         self._output_moved = False
+        self._installing = False
+        self._surround_failed = False  # setting the cable to 7.1 by itself did not work
         self.setStyleSheet(LOCAL_STYLE)
         self._engine_log.connect(self._on_engine_log)
+        self._install_step.connect(self._on_install_step)
+        self._install_done.connect(self._on_install_done)
 
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -601,38 +618,45 @@ class SurroundLinkPanel(QWidget):
     def _build_source(self) -> QWidget:
         box, layout = _card("1. Placa de som virtual")
         layout.addWidget(_hint(
-            "O som do PC vai para uma placa de som virtual, o VB-CABLE (gratis), e dela o app "
-            "manda cada canal para o radio certo. So precisa instalar uma vez."
+            "O som do PC vai para uma placa de som virtual, o VB-CABLE, e dela o app manda "
+            "cada canal para o radio certo."
         ))
-        self.source_combo = ComboBox()
-        self.source_combo.currentIndexChanged.connect(self._on_source)
-        self.source_state = QLabel()
-        self.source_state.setObjectName("fieldHelp")
-        self.source_state.setWordWrap(True)
-        download = QPushButton("Baixar VB-CABLE")
-        download.setObjectName("secondaryButton")
-        download.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(VB_CABLE_URL)))
-        sound = QPushButton("Abrir configuracao de som")
-        sound.setObjectName("secondaryButton")
-        sound.clicked.connect(self._open_sound_settings)
+        self.cable_title = QLabel()
+        self.cable_title.setObjectName("bigState")
+        self.cable_state = _hint("")
+        self.cable_button = QPushButton()
+        self.cable_button.setObjectName("secondaryButton")
+        self.cable_button.clicked.connect(self._on_cable_button)
+        self.sound_button = QPushButton("Abrir configuracao de som")
+        self.sound_button.setObjectName("secondaryButton")
+        self.sound_button.clicked.connect(self._open_sound_settings)
         rescan = QPushButton("Procurar de novo")
         rescan.setObjectName("secondaryButton")
         rescan.clicked.connect(self.refresh_devices)
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        buttons.addWidget(download)
-        buttons.addWidget(sound)
+        buttons.addWidget(self.cable_button)
+        buttons.addWidget(self.sound_button)
         buttons.addWidget(rescan)
         buttons.addStretch(1)
-        label = QLabel("Fonte do som")
-        label.setObjectName("fieldLabel")
-        layout.addWidget(label)
+        layout.addWidget(self.cable_title)
+        layout.addWidget(self.cable_state)
+        layout.addLayout(buttons)
+
+        self.other_source_box = QCheckBox("Usar outra fonte de som")
+        self.other_source_box.setChecked(str(self.settings.value(OTHER_SOURCE_KEY, "0")) == "1")
+        self.other_source_box.toggled.connect(self._on_other_source)
+        self.source_combo = ComboBox()
+        self.source_combo.currentIndexChanged.connect(self._on_source)
+        self.source_state = QLabel()
+        self.source_state.setObjectName("fieldHelp")
+        self.source_state.setWordWrap(True)
+        layout.addWidget(self.other_source_box)
         layout.addWidget(self.source_combo)
         layout.addWidget(self.source_state)
-        layout.addLayout(buttons)
         layout.addWidget(_hint(
-            "Para 5.1 e 7.1: em Abrir configuracao de som, clique em CABLE Input, depois em "
-            "Configurar, e escolha 7.1 Surround."
+            "O VB-CABLE e da VB-Audio (www.vb-cable.com). E donationware: e de graca, "
+            "e quem quiser pode doar para eles."
         ))
         return box
 
@@ -655,8 +679,8 @@ class SurroundLinkPanel(QWidget):
         box, layout = _card("3. Radios")
         layout.addWidget(_hint(
             "Cada radio tem duas caixas. Escolha o que cada uma faz. Se mudar alguma, "
-            "o modo passa para Personalizado. Em Visor, escreva o que aparece na tela "
-            "de cada radio enquanto o Surround Link toca (ex.: L R, SUBWOOFER)."
+            "o modo passa para Personalizado. No campo Visor vai o que aparece na tela "
+            "do radio, tipo L R ou SUBWOOFER."
         ))
         self.radio_list = QVBoxLayout()
         self.radio_list.setSpacing(8)
@@ -669,17 +693,28 @@ class SurroundLinkPanel(QWidget):
         self.fill_display_button = QPushButton("Escrever a funcao no visor de cada um")
         self.fill_display_button.setObjectName("secondaryButton")
         self.fill_display_button.setToolTip(
-            "Preenche o Visor de cada radio com o que ele faz: FRENTE, SUBWOOFER, SURROUND..."
+            "Escreve no Visor de cada radio o que ele esta tocando, tipo FRENTE ou SUBWOOFER"
         )
         self.fill_display_button.clicked.connect(self._fill_displays)
         fill_line = QHBoxLayout()
         fill_line.addWidget(self.fill_display_button)
         fill_line.addStretch(1)
         layout.addLayout(fill_line)
-        self.others_box = QCheckBox("Mostrar outras saidas de som (caixas do PC, fone, TV)")
-        self.others_box.setChecked(str(self.settings.value(OTHERS_KEY, "0")) == "1")
-        self.others_box.toggled.connect(self._on_show_others)
-        layout.addWidget(self.others_box)
+        self.add_other_button = QPushButton("Adicionar radio nao Philips")
+        self.add_other_button.setObjectName("secondaryButton")
+        self.add_other_button.setToolTip(
+            "Som ligado no P2 do PC, no teclado ou numa placa de som USB"
+        )
+        self.add_other_button.clicked.connect(self._show_other_outputs)
+        other_line = QHBoxLayout()
+        other_line.addWidget(self.add_other_button)
+        other_line.addStretch(1)
+        layout.addLayout(other_line)
+        layout.addWidget(_hint(
+            "Serve para som ligado no P2 da frente ou de tras do PC, no teclado ou numa placa USB. "
+            "Se a saida estiver em 5.1 ou 7.1, cada conector vira um radio. "
+            "Bluetooth fica atrasado e nao da certo."
+        ))
         return box
 
     def _build_room(self) -> QWidget:
@@ -748,6 +783,7 @@ class SurroundLinkPanel(QWidget):
     def _build_bass(self) -> QWidget:
         box, layout = _card("5. Graves e ajustes")
         self.bass_box = QCheckBox("Mandar os graves para o subwoofer")
+        self.full_range_box = QCheckBox("Grave em todas as caixas")
         self.crossover_spin = SpinBox()
         self.crossover_spin.setRange(40, 250)
         self.crossover_spin.setSingleStep(10)
@@ -771,10 +807,15 @@ class SurroundLinkPanel(QWidget):
         grid.addWidget(b, 0, 1)
         grid.addWidget(self.crossover_spin, 1, 0)
         grid.addWidget(self.lfe_spin, 1, 1)
-        grid.addWidget(_hint("80 Hz e o padrao. Para caixas pequenas, use de 100 a 120 Hz."), 2, 0)
+        grid.addWidget(_hint("O sub toca ate essa frequencia. 120 Hz e o padrao."), 2, 0)
         grid.addWidget(_hint("O canal das explosoes nos filmes. 0 dB e o normal."), 2, 1)
         layout.addWidget(self.bass_box)
         layout.addLayout(grid)
+        layout.addWidget(self.full_range_box)
+        layout.addWidget(_hint(
+            "Ligado, as caixas tocam o grave delas e o sub reforca. "
+            "Desligado, o grave abaixo do corte fica so no sub."
+        ))
         layout.addWidget(self.upmix_box)
         layout.addWidget(_hint(
             "Musica e video em estereo tocam tambem no centro e no surround. "
@@ -782,7 +823,7 @@ class SurroundLinkPanel(QWidget):
         ))
         layout.addWidget(self.distance_box)
 
-        for widget in (self.bass_box, self.upmix_box, self.distance_box):
+        for widget in (self.bass_box, self.full_range_box, self.upmix_box, self.distance_box):
             widget.toggled.connect(self._on_options)
         self.crossover_spin.valueChanged.connect(self._on_options)
         self.lfe_spin.valueChanged.connect(self._on_options)
@@ -811,22 +852,50 @@ class SurroundLinkPanel(QWidget):
         self.room.set_config(self.config)
         self._select_box(self._first_visible_box())
 
+    def _cable(self):
+        """The VB-CABLE output, if it is installed."""
+        cables = [e for e in self._outputs if e.is_virtual_cable]
+        cables.sort(key=lambda e: e.name.lower() != "cable input (vb-audio virtual cable)")
+        return cables[0] if cables else None
+
     def _fill_sources(self) -> None:
         self._loading = True
+        if self.settings.value(OTHER_SOURCE_KEY) is None:
+            # Up to 0.7.2 any output could be the source: keep that choice.
+            chosen = self._source_endpoint()
+            if chosen is not None and not chosen.is_virtual_cable:
+                self.other_source_box.blockSignals(True)
+                self.other_source_box.setChecked(True)
+                self.other_source_box.blockSignals(False)
+                self.settings.setValue(OTHER_SOURCE_KEY, "1")
+        manual = self.other_source_box.isChecked()
+        cable = self._cable()
+        if not manual:
+            # The cable is the source, always: nothing to choose.
+            wanted = cable.id if cable is not None else ""
+            if wanted != self.config.source_id:
+                self.config.source_id = wanted
+                self._changed()
         self.source_combo.clear()
         choices = [e for e in self._outputs if not e.is_philips]
         choices.sort(key=lambda e: (not e.is_virtual_cable, e.name.lower()))
         for endpoint in choices:
             layout = ht.describe_source(endpoint.channel_mask, endpoint.channels)
             self.source_combo.addItem(f"{endpoint.name}  ({layout})", endpoint.id)
-        index = self.source_combo.findData(self.config.source_id)
-        if index < 0 and choices and choices[0].is_virtual_cable:
-            index = 0
-            self.config.source_id = choices[0].id
-            self._changed()
-        self.source_combo.setCurrentIndex(index)
+        self.source_combo.setCurrentIndex(self.source_combo.findData(self.config.source_id))
+        self.source_combo.setVisible(manual)
+        self.source_state.setVisible(manual)
         self._loading = False
         self._sync_source_state()
+
+    def _on_other_source(self, on: bool) -> None:
+        self.settings.setValue(OTHER_SOURCE_KEY, "1" if on else "0")
+        was_on = self.active
+        if was_on:
+            self.stop()
+        self._fill_sources()
+        if was_on and self.config.source_id:
+            self.start()
 
     def _source_endpoint(self):
         for endpoint in self._outputs:
@@ -835,31 +904,144 @@ class SurroundLinkPanel(QWidget):
         return None
 
     def _sync_source_state(self) -> None:
+        self._sync_cable_card()
         endpoint = self._source_endpoint()
         if endpoint is None:
-            if any(e.is_virtual_cable for e in self._outputs):
-                text = "Escolha o CABLE Input na lista."
-            elif self._listed:
-                text = ("<b>VB-CABLE nao instalado.</b> Baixe, instale como administrador "
-                        "e reinicie o PC.")
-            else:
-                text = ""
-            self.source_state.setText(text)
+            self.source_state.setText("Escolha de onde vem o som." if self._listed else "")
             return
         layout = ht.describe_source(endpoint.channel_mask, endpoint.channels)
         parts = [f"Recebendo em <b>{layout}</b>, {endpoint.rate} Hz."]
         if not endpoint.is_virtual_cable:
-            parts.append("Essa saida nao e o VB-CABLE. Funciona, mas o som tambem toca nela.")
-        if layout == "estereo" and self.config.mode not in ("stereo", "custom"):
-            parts.append("Ela esta em estereo: para filme em 5.1 ou 7.1, configure como 7.1 Surround.")
+            parts.append("O som tambem continua tocando nessa saida.")
         self.source_state.setText(" ".join(parts))
+
+    def _sync_cable_card(self) -> None:
+        cable = self._cable()
+        self.sound_button.hide()
+        if self._installing:
+            self.cable_title.setText("Instalando o VB-CABLE...")
+            self.cable_button.setText("Instalando...")
+            self.cable_button.setEnabled(False)
+            self.cable_button.show()
+            return
+        self.cable_button.setEnabled(True)
+        if cable is None:
+            if not self._listed:
+                self.cable_title.setText("")
+                self.cable_state.setText("")
+                self.cable_button.hide()
+                return
+            self.cable_title.setText("Falta instalar o VB-CABLE")
+            self.cable_state.setText(
+                "O app baixa do site da VB-Audio e instala. O Windows vai pedir sua "
+                "permissao. Se depois ele nao aparecer aqui, reinicie o PC."
+            )
+            self.cable_button.setText("Instalar VB-CABLE")
+            self.cable_button.show()
+            return
+        # The cable is only the way in. In 7.1 it carries stereo, 5.1 and 7.1;
+        # how the stereos play is the mode in step 2.
+        if cable.channels >= 8 or not self._surround_failed:
+            self.cable_title.setText("VB-CABLE pronto")
+            self.cable_state.setText(
+                "Ele recebe o som do PC, seja estereo, 5.1 ou 7.1. Como os radios tocam "
+                "e voce que escolhe no passo 2."
+            )
+            self.cable_button.hide()
+            return
+        layout = ht.describe_source(cable.channel_mask, cable.channels)
+        self.cable_title.setText(f"VB-CABLE em {layout}")
+        self.cable_state.setText(
+            "Musica funciona assim, mas filme e jogo chegam sem surround. Nao consegui ajustar "
+            "sozinho: abra a configuracao de som, clique em CABLE Input, depois em Configurar, "
+            "e escolha 7.1 Surround."
+        )
+        self.sound_button.show()
+        self.cable_button.setText("Tentar de novo")
+        self.cable_button.show()
+
+    def _on_cable_button(self) -> None:
+        if self._installing:
+            return
+        cable = self._cable()
+        if cable is None:
+            self._install_cable()
+        else:
+            self._set_cable_7_1(cable.id)
+
+    def _set_cable_7_1(self, endpoint_id: str) -> None:
+        was_on = self.active
+        if was_on:
+            self.stop()
+        self._make_cable_7_1(endpoint_id)
+        if was_on:
+            self.start()
+
+    def _make_cable_7_1(self, endpoint_id: str) -> None:
+        """Put the cable in 7.1, the widest it takes, so nothing is lost on the way in."""
+        import wasapi
+
+        import time
+
+        try:
+            wasapi.set_surround_7_1(endpoint_id)
+        except Exception as exc:  # noqa: BLE001
+            self.message.emit(f"Surround Link: nao consegui deixar o VB-CABLE em 7.1 ({exc}).")
+        for attempt in range(4):  # Windows may take a moment to show the new format
+            if attempt:
+                time.sleep(0.15)
+            self.refresh_devices()
+            cable = self._cable()
+            if cable is not None and cable.channels >= 8:
+                break
+        self._surround_failed = cable is None or cable.channels < 8
+        if not self._surround_failed:
+            self.message.emit("Surround Link: VB-CABLE em 7.1.")
+        self._sync_cable_card()
+
+    def _install_cable(self) -> None:
+        import threading
+
+        import vbcable
+        import wasapi
+
+        self._installing = True
+        self._sync_cable_card()
+        self.cable_state.setText("Baixando do site da VB-Audio...")
+
+        def present() -> bool:
+            try:
+                return any(e.is_virtual_cable for e in wasapi.list_outputs())
+            except Exception:  # noqa: BLE001
+                return False
+
+        def work() -> None:
+            try:
+                text = vbcable.install(self._install_step.emit, present)
+            except Exception as exc:  # noqa: BLE001
+                self._install_done.emit(False, str(exc))
+            else:
+                self._install_done.emit(True, text)
+
+        threading.Thread(target=work, name="VB-CABLE setup", daemon=True).start()
+
+    def _on_install_step(self, text: str) -> None:
+        self.cable_state.setText(text)
+
+    def _on_install_done(self, ok: bool, text: str) -> None:
+        self._installing = False
+        self.message.emit(f"Surround Link: {text}")
+        self.refresh_devices()
+        cable = self._cable()
+        if cable is not None and cable.channels < 8:
+            self._set_cable_7_1(cable.id)  # ready for films straight away
+        if not ok or cable is None:
+            self._sync_cable_card()
+            self.cable_state.setText(text)
 
     def _merge_radios(self) -> None:
         """Keep known stereos (even unplugged), add new ones up to 10."""
         targets = [e for e in self._outputs if e.is_philips]
-        if self.others_box.isChecked():
-            targets += [e for e in self._outputs
-                        if not e.is_philips and not e.is_virtual_cable and e.id != self.config.source_id]
         present = {e.id for e in self._outputs}
         known = {radio.endpoint_id for radio in self.config.radios}
         # A stereo plugged into another USB port shows up as a new output:
@@ -948,14 +1130,56 @@ class SurroundLinkPanel(QWidget):
         if was_on:
             self.start()
 
-    def _on_show_others(self, on: bool) -> None:
-        self.settings.setValue(OTHERS_KEY, "1" if on else "0")
-        if not on:
-            others = {e.id for e in self._outputs if not e.is_philips}
-            self.config.radios = [r for r in self.config.radios if r.endpoint_id not in others]
-            self._reapply_mode()
-        self.refresh_devices()
+    # ----- other (not Philips) outputs -----
+
+    def other_output_choices(self) -> list[tuple[str, object, int | None, str]]:
+        """(menu text, output, connector, radio name) for every output that can be added."""
+        choices = []
+        for endpoint in self._outputs:
+            if endpoint.is_philips or endpoint.is_virtual_cable or endpoint.id == self.config.source_id:
+                continue
+            jacks = ht.output_jacks(endpoint.channel_mask, endpoint.channels)
+            if not jacks:
+                choices.append((endpoint.name, endpoint, None, endpoint.name))
+                continue
+            for offset, label in jacks:
+                choices.append((f"{endpoint.name}: {label}", endpoint, offset, f"{endpoint.name} - {label}"))
+        return choices
+
+    def _show_other_outputs(self) -> None:
+        self.refresh_devices()  # a cable may have just been plugged in
+        menu = QMenu(self)
+        taken = {radio.key for radio in self.config.radios}
+        choices = self.other_output_choices()
+        for text, endpoint, offset, name in choices:
+            action = menu.addAction(text)
+            if (endpoint.id, offset) in taken:
+                action.setText(text + "  (ja adicionado)")
+                action.setEnabled(False)
+            else:
+                action.triggered.connect(
+                    lambda _checked=False, e=endpoint, o=offset, n=name: self.add_other_output(e.id, n, o)
+                )
+        if not choices:
+            menu.addAction("Nao achei outra saida de som ligada").setEnabled(False)
+        menu.exec(self.add_other_button.mapToGlobal(self.add_other_button.rect().bottomLeft()))
+
+    def add_other_output(self, endpoint_id: str, name: str, offset: int | None) -> None:
+        if len(self.config.radios) >= ht.MAX_RADIOS:
+            self.message.emit(f"Surround Link: cabem no maximo {ht.MAX_RADIOS} radios.")
+            return
+        if any(r.key == (endpoint_id, offset) for r in self.config.radios):
+            return
+        self.config.radios.append(
+            ht.RadioConfig(endpoint_id, self._unique_name(name), channel_offset=offset)
+        )
+        self._reapply_mode()
+        self._rebuild_rows()
+        self._sync_modes()
+        self.room.set_config(self.config)
+        self._select_box(2 * (len(self.config.radios) - 1))
         self._changed()
+        self.message.emit(f"Surround Link: {name} adicionado.")
 
     def _remove_radio(self, index: int) -> None:
         if not 0 <= index < len(self.config.radios):
@@ -1136,22 +1360,26 @@ class SurroundLinkPanel(QWidget):
     def _load_options(self) -> None:
         self._loading = True
         self.bass_box.setChecked(self.config.bass_management)
+        self.full_range_box.setChecked(self.config.full_range)
         self.crossover_spin.setValue(self.config.crossover_hz)
         self.lfe_spin.setValue(self.config.lfe_gain_db)
         self.upmix_box.setChecked(self.config.upmix)
         self.distance_box.setChecked(self.config.auto_distance)
         self._loading = False
         self.crossover_spin.setEnabled(self.config.bass_management)
+        self.full_range_box.setEnabled(self.config.bass_management)
 
     def _on_options(self, *_args) -> None:
         if self._loading:
             return
         self.config.bass_management = self.bass_box.isChecked()
+        self.config.full_range = self.full_range_box.isChecked()
         self.config.crossover_hz = self.crossover_spin.value()
         self.config.lfe_gain_db = self.lfe_spin.value()
         self.config.upmix = self.upmix_box.isChecked()
         self.config.auto_distance = self.distance_box.isChecked()
         self.crossover_spin.setEnabled(self.config.bass_management)
+        self.full_range_box.setEnabled(self.config.bass_management)
         self._changed()
 
     def _open_sound_settings(self) -> None:
@@ -1188,7 +1416,7 @@ class SurroundLinkPanel(QWidget):
         return {
             r.endpoint_id: r.display
             for r in self.config.radios
-            if r.enabled and r.display.strip()
+            if r.enabled and r.display.strip() and _is_philips_name(r.name)
         }
 
     def _copy_config(self) -> ht.TheaterConfig:
@@ -1213,7 +1441,7 @@ class SurroundLinkPanel(QWidget):
             return
         if not self.config.source_id:
             self.state_label.setText("Falta a placa de som virtual")
-            self.detail_label.setText("Instale o VB-CABLE e escolha ele em Fonte do som.")
+            self.detail_label.setText("Instale o VB-CABLE no passo 1, logo abaixo.")
             return
         if not self._can_start():
             self.state_label.setText("Nenhum radio para tocar")
@@ -1223,6 +1451,10 @@ class SurroundLinkPanel(QWidget):
 
         import wasapi
 
+        cable = self._cable()
+        if (cable is not None and cable.id == self.config.source_id and cable.channels < 8
+                and not self._surround_failed):
+            self._make_cable_7_1(cable.id)
         self._switch_default_output(wasapi)
         self._unmute_radios(wasapi)
         if self._engine is None:
@@ -1422,6 +1654,8 @@ class SurroundLinkPanel(QWidget):
             elif status is not None and row.index < len(status.radios):
                 if status.radios[row.index].connected:
                     row.set_state("tocando", LED_ON, True)
+                elif "5.1 ou 7.1" in status.radios[row.index].error:
+                    row.set_state("configure 5.1 ou 7.1 no Windows", LED_WAIT, here)
                 else:
                     row.set_state("conectando...", LED_WAIT, here)
             elif not here:

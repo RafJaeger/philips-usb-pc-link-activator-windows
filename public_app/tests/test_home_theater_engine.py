@@ -51,12 +51,13 @@ class FakeCapture:
 class FakeRender:
     streams: dict[str, "FakeRender"] = {}
 
-    def __init__(self, endpoint_id, buffer_ms=120):
+    def __init__(self, endpoint_id, buffer_ms=120, channel_offset=None):
         self.rate = 48000
         self.written = []
         self.total = 0
         self.t0 = None
-        FakeRender.streams[endpoint_id] = self
+        self.channel_offset = channel_offset
+        FakeRender.streams[endpoint_id if channel_offset is None else (endpoint_id, channel_offset)] = self
 
     def queued(self):
         if self.t0 is None:
@@ -149,6 +150,19 @@ class EngineTests(unittest.TestCase):
         status = self.engine.status()
         self.assertEqual([r.connected for r in status.radios], [True, True, False])
         self.assertTrue(self.engine.status().playing)
+
+    def test_connectors_of_one_output_are_separate_stereos(self):
+        c = config(1)
+        c.radios += [ht.RadioConfig("pc", "PC - frente", channel_offset=0),
+                     ht.RadioConfig("pc", "PC - traseira", channel_offset=4)]
+        ht.apply_mode(c, "stereo")
+        self.engine.start(c)
+        self.assertTrue(self.wait(lambda: self.engine.status().playing))
+        time.sleep(0.4)
+        self.assertEqual(set(FakeRender.streams), {"r0", ("pc", 0), ("pc", 4)})
+        self.assertEqual([r.connected for r in self.engine.status().radios], [True, True, True])
+        for stream in FakeRender.streams.values():
+            self.assertGreater(np.abs(stream.audio()).max(), 0.1)
 
     def test_without_source_it_stops_with_a_message(self):
         c = config(1)
