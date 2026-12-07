@@ -6,6 +6,12 @@ This project uses:
 - libusb1 and libusb-package for WinUSB/libusb access.
 - pycaw and comtypes for Windows audio endpoint volume/default-device control.
 - PyInstaller for Windows packaging.
+- NumPy (BSD 3-Clause, https://numpy.org) for the Surround Link audio
+  processing. The NumPy wheel bundles OpenBLAS (BSD 3-Clause) and the
+  pocketfft code (BSD 3-Clause); their license texts ship inside the app in
+  `numpy-*.dist-info/licenses`.
+- VB-CABLE (VB-Audio Software, https://vb-audio.com/Cable/) is NOT bundled.
+  Surround Link only links to its download page; the user installs it.
 - A libwdi/Zadig-generated WinUSB driver package for the validated Philips
   control interface.
 

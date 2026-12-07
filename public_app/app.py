@@ -43,6 +43,7 @@ from notifications import NotificationWatcher
 from software_volume import SoftwareVolume
 from tone_control import ChipTone
 from ui_equalizer import EqualizerPanel
+from ui_surround_link import SurroundLinkPanel
 from pc_link_protocol import DEFAULT_DISPLAY_WIDTH, MAX_TEXT_CHARS, PcLinkSession, display_text
 from theme import STYLESHEET, HeaderBar, LcdPanel, StepRow, page_title
 from philips_pc_link_core import (
@@ -67,6 +68,7 @@ from philips_pc_link_core import (
     set_default_output,
     set_start_with_windows,
     set_volume_mode,
+    set_surround_active,
     send_pc_link_enable,
 )
 
@@ -222,6 +224,9 @@ class MainWindow(QMainWindow):
         self.equalizer_panel.install_requested.connect(self.install_equalizer_now)
         self.equalizer_panel.remove_requested.connect(self.remove_equalizer_now)
         self.equalizer_panel.message.connect(self.log)
+        self.surround_panel = SurroundLinkPanel(self.settings)
+        self.surround_panel.message.connect(self.log)
+        self.surround_panel.active_changed.connect(set_surround_active)
         self.bridge.equalizer_done.connect(self.equalizer_panel.refresh_status)
 
         self.activate_button.setObjectName("bigButton")
@@ -336,7 +341,14 @@ class MainWindow(QMainWindow):
             ),
         )
 
+        surround_page = self._page(
+            "Surround Link",
+            "Junte varios radios e monte um home theater: estereo, 5.1, 7.1 ou do seu jeito.",
+            self.surround_panel,
+        )
+
         log_page = self._page("Log", "Tudo o que o app fez nesta sessao.", self.log_box)
+        self.log_page = log_page
 
         self.pages = QStackedWidget()
         self.nav_buttons: list[QPushButton] = []
@@ -355,6 +367,7 @@ class MainWindow(QMainWindow):
             ("▣   Visor", display),
             ("♫   Som", sound),
             ("◎   Controle", control),
+            ("◈   Surround Link", surround_page),
             ("⚙   Configuracoes", settings_page),
             ("☰   Log", log_page),
         )
@@ -612,7 +625,7 @@ class MainWindow(QMainWindow):
 
         help_menu = bar.addMenu("Aj&uda")
         self._menu_button(help_menu, "Como usar", self.show_help)
-        self._menu_button(help_menu, "Abrir o log", lambda: self.show_page(5))
+        self._menu_button(help_menu, "Abrir o log", lambda: self.show_page(self.pages.indexOf(self.log_page)))
         help_menu.addSeparator()
         self._menu_button(help_menu, "Sobre", self.show_about)
 
@@ -634,7 +647,9 @@ class MainWindow(QMainWindow):
             "do radio trocam o modo.\n"
             "Som: o volume do Windows funciona na saida Philips; o equalizador do Sound Agent "
             "e os graves/agudos do radio ficam na pagina Som.\n"
-            "Controle: botoes do radio e do controle remoto viram comandos do Windows.",
+            "Controle: botoes do radio e do controle remoto viram comandos do Windows.\n"
+            "Surround Link: varios radios no USB tocando juntos, em estereo, 5.1, 7.1 ou do seu jeito. "
+            "Precisa do VB-CABLE, que a propria pagina ajuda a instalar.",
         )
 
     # ----- size and density -----
@@ -758,7 +773,9 @@ class MainWindow(QMainWindow):
             self.step_link.set_state("todo", "Clique para ativar (o app tambem reativa sozinho).")
         else:
             self.step_link.set_state("idle", "Disponivel depois do passo 1.")
-        if status.default_output:
+        if self.surround_panel.active:
+            self.step_output.set_state("done", "O som esta indo pelo Surround Link.")
+        elif status.default_output:
             self.step_output.set_state("done", "O som do Windows sai pelo radio.")
         elif status.audio_present:
             self.step_output.set_state("todo", "Clique para mandar o som do Windows para o radio.")
@@ -936,6 +953,10 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if self._force_quit:
             # Real quit (tray "Sair"): stop everything AND end the process.
+            try:
+                self.surround_panel.shutdown()
+            except Exception:
+                pass
             try:
                 self.radio_listener.stop()
             except Exception:
@@ -1174,9 +1195,11 @@ class MainWindow(QMainWindow):
             and status.usb_connection_key
             and status.usb_connection_key != self._last_usb_connection_key
         )
-        if (self.last_ready and not ready) or (
-            connection_changed and self._last_usb_connection_key is not None
-        ):
+        # A stereo left USB (or restarted: new address). Plugging one more
+        # stereo for the home theater keeps every old key, so it does not count.
+        old_keys = set((self._last_usb_connection_key or "").split("|")) - {""}
+        new_keys = set((status.usb_connection_key or "").split("|")) - {""}
+        if (self.last_ready and not ready) or (connection_changed and old_keys - new_keys):
             self._on_unit_dropped()
         if connection_changed:
             self._pc_link_active = False

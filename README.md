@@ -18,6 +18,7 @@ Windows as `Philips Audio Set` with USB ID `0471:0111`.
 - Reactivates PC Link after reconnects and retries failed MCM activation automatically.
 - Saves the explicit FWM/FWC or MCM selection because the shared USB descriptors cannot distinguish them safely.
 - Maps radio buttons to Windows media controls.
+- Surround Link: up to 10 stereos playing together as a home theater (stereo, 5.1, 7.1, 9.1, 7.1.4 or custom).
 - Includes diagnostics for remote-control button capture and new model support.
 
 Source code, driver notes, build instructions and release docs are in

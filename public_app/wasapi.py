@@ -1,0 +1,333 @@
+"""Minimal WASAPI (Windows Core Audio) streams through comtypes.
+
+Only what the home theater needs: list the active outputs, capture what an
+output is playing (loopback) and play float32 stereo on an output, in shared
+mode. pycaw already defines IMMDevice and IAudioClient; the render/capture
+clients are declared here.
+"""
+
+from __future__ import annotations
+
+import ctypes
+from ctypes import POINTER, Structure, Union, byref, c_float, cast
+from ctypes.wintypes import BYTE, DWORD, WORD
+from dataclasses import dataclass
+
+import comtypes
+import numpy as np
+from comtypes import COMMETHOD, GUID, HRESULT, IUnknown
+from ctypes.wintypes import UINT
+
+from pycaw.api.audioclient import IAudioClient
+from pycaw.api.audioclient.depend import WAVEFORMATEX as _PycawWaveFormat
+from pycaw.pycaw import AudioUtilities
+
+AUDCLNT_SHAREMODE_SHARED = 0
+AUDCLNT_STREAMFLAGS_LOOPBACK = 0x00020000
+AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY = 0x08000000
+AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM = 0x80000000
+AUDCLNT_BUFFERFLAGS_SILENT = 0x2
+WAVE_FORMAT_PCM = 1
+WAVE_FORMAT_IEEE_FLOAT = 3
+WAVE_FORMAT_EXTENSIBLE = 0xFFFE
+KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = GUID("{00000003-0000-0010-8000-00aa00389b71}")
+KSDATAFORMAT_SUBTYPE_PCM = GUID("{00000001-0000-0010-8000-00aa00389b71}")
+REFTIMES_PER_MS = 10_000
+
+
+class WAVEFORMATEX(Structure):
+    # mmreg.h declares it with 1-byte packing (18 bytes); pycaw's copy is not.
+    _pack_ = 1
+    _fields_ = [
+        ("wFormatTag", WORD),
+        ("nChannels", WORD),
+        ("nSamplesPerSec", DWORD),
+        ("nAvgBytesPerSec", DWORD),
+        ("nBlockAlign", WORD),
+        ("wBitsPerSample", WORD),
+        ("cbSize", WORD),
+    ]
+
+
+class _Samples(Union):
+    _fields_ = [("wValidBitsPerSample", WORD), ("wSamplesPerBlock", WORD), ("wReserved", WORD)]
+
+
+class WAVEFORMATEXTENSIBLE(Structure):
+    _pack_ = 1
+    _fields_ = [
+        ("Format", WAVEFORMATEX),
+        ("Samples", _Samples),
+        ("dwChannelMask", DWORD),
+        ("SubFormat", GUID),
+    ]
+
+
+class IAudioRenderClient(IUnknown):
+    _iid_ = GUID("{F294ACFC-3146-4483-A7BF-ADDCA7C260E2}")
+    _methods_ = (
+        COMMETHOD([], HRESULT, "GetBuffer", (["in"], UINT, "NumFramesRequested"), (["out"], POINTER(POINTER(BYTE)), "ppData")),
+        COMMETHOD([], HRESULT, "ReleaseBuffer", (["in"], UINT, "NumFramesWritten"), (["in"], DWORD, "dwFlags")),
+    )
+
+
+class IAudioCaptureClient(IUnknown):
+    _iid_ = GUID("{C8ADBD64-E71E-48a0-A4DE-185C395CD317}")
+    _methods_ = (
+        COMMETHOD(
+            [],
+            HRESULT,
+            "GetBuffer",
+            (["out"], POINTER(POINTER(BYTE)), "ppData"),
+            (["out"], POINTER(UINT), "pNumFramesToRead"),
+            (["out"], POINTER(DWORD), "pdwFlags"),
+            (["out"], POINTER(ctypes.c_uint64), "pu64DevicePosition"),
+            (["out"], POINTER(ctypes.c_uint64), "pu64QPCPosition"),
+        ),
+        COMMETHOD([], HRESULT, "ReleaseBuffer", (["in"], UINT, "NumFramesRead")),
+        COMMETHOD([], HRESULT, "GetNextPacketSize", (["out"], POINTER(UINT), "pNumFramesInNextPacket")),
+    )
+
+
+_ole32 = ctypes.windll.ole32
+_ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+
+_FRIENDLY_NAME_KEY = ("{a45c254e-df1c-4efd-8020-67d146a850e0}", 14)
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    id: str
+    name: str
+    channels: int
+    rate: int
+    channel_mask: int
+
+    @property
+    def is_philips(self) -> bool:
+        from profiles import is_philips_output_name
+
+        return is_philips_output_name(self.name)
+
+    @property
+    def is_virtual_cable(self) -> bool:
+        return "cable input" in self.name.lower()
+
+
+@dataclass(frozen=True)
+class MixFormat:
+    channels: int
+    rate: int
+    bits: int
+    is_float: bool
+    channel_mask: int
+
+
+def _friendly_name(device) -> str:
+    from pycaw.api.mmdeviceapi.depend.structures import PROPERTYKEY
+
+    store = device.OpenPropertyStore(0)
+    key = PROPERTYKEY()
+    key.fmtid = GUID(_FRIENDLY_NAME_KEY[0])
+    key.pid = _FRIENDLY_NAME_KEY[1]
+    value = store.GetValue(key)
+    try:
+        return str(value.GetValue() or "")
+    finally:
+        value.clear()
+
+
+def _activate(device) -> IAudioClient:
+    unknown = device.Activate(IAudioClient._iid_, comtypes.CLSCTX_ALL, None)
+    return unknown.QueryInterface(IAudioClient)
+
+
+def _mix_format(client) -> tuple[MixFormat, ctypes.Array]:
+    """Device mix format, plus a private copy of the raw structure."""
+    pointer = client.GetMixFormat()
+    try:
+        base = pointer.contents
+        size = ctypes.sizeof(WAVEFORMATEX) + base.cbSize
+        raw = (ctypes.c_byte * size)()
+        ctypes.memmove(raw, pointer, size)
+    finally:
+        _ole32.CoTaskMemFree(cast(pointer, ctypes.c_void_p))
+    fmt = cast(raw, POINTER(WAVEFORMATEX)).contents
+    mask = 0
+    is_float = fmt.wFormatTag == WAVE_FORMAT_IEEE_FLOAT
+    if fmt.wFormatTag == WAVE_FORMAT_EXTENSIBLE and fmt.cbSize >= 22:
+        ext = cast(raw, POINTER(WAVEFORMATEXTENSIBLE)).contents
+        mask = int(ext.dwChannelMask)
+        is_float = str(ext.SubFormat).lower() == str(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT).lower()
+    info = MixFormat(int(fmt.nChannels), int(fmt.nSamplesPerSec), int(fmt.wBitsPerSample), is_float, mask)
+    return info, raw
+
+
+def list_outputs() -> list[Endpoint]:
+    """Active playback devices (needs COM initialised on this thread)."""
+    comtypes.CoInitialize()
+    enumerator = AudioUtilities.GetDeviceEnumerator()
+    collection = enumerator.EnumAudioEndpoints(0, 1)  # eRender, DEVICE_STATE_ACTIVE
+    out: list[Endpoint] = []
+    for index in range(collection.GetCount()):
+        device = collection.Item(index)
+        try:
+            name = _friendly_name(device)
+            info, _raw = _mix_format(_activate(device))
+            out.append(Endpoint(device.GetId(), name, info.channels, info.rate, info.channel_mask))
+        except Exception:  # noqa: BLE001 - a device can vanish while listing
+            continue
+    return out
+
+
+def _device(endpoint_id: str):
+    enumerator = AudioUtilities.GetDeviceEnumerator()
+    return enumerator.GetDevice(endpoint_id)
+
+
+def default_output_id() -> str | None:
+    try:
+        comtypes.CoInitialize()
+        enumerator = AudioUtilities.GetDeviceEnumerator()
+        return enumerator.GetDefaultAudioEndpoint(0, 1).GetId()  # eRender, eMultimedia
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def set_default_output(endpoint_id: str) -> None:
+    from pycaw.constants import ERole
+
+    AudioUtilities.SetDefaultDevice(endpoint_id, [ERole.eConsole, ERole.eMultimedia])
+
+
+class LoopbackCapture:
+    """What an output is playing, as float32 frames x channels."""
+
+    def __init__(self, endpoint_id: str, buffer_ms: int = 200) -> None:
+        self.client = _activate(_device(endpoint_id))
+        self.format, raw = _mix_format(self.client)
+        self.client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_LOOPBACK,
+            buffer_ms * REFTIMES_PER_MS,
+            0,
+            cast(raw, POINTER(_PycawWaveFormat)),
+            None,
+        )
+        self._raw = raw
+        unknown = self.client.GetService(byref(IAudioCaptureClient._iid_))
+        self.capture = unknown.QueryInterface(IAudioCaptureClient)
+        self.client.Start()
+
+    def read(self) -> np.ndarray:
+        """All frames available now (may be empty when nothing plays)."""
+        channels = self.format.channels
+        chunks = []
+        while True:
+            if self.capture.GetNextPacketSize() == 0:
+                break
+            data, frames, flags, _pos, _qpc = self.capture.GetBuffer()
+            if frames:
+                if flags & AUDCLNT_BUFFERFLAGS_SILENT:
+                    chunk = np.zeros((frames, channels), dtype=np.float32)
+                elif self.format.is_float and self.format.bits == 32:
+                    chunk = np.ctypeslib.as_array(cast(data, POINTER(c_float)), shape=(frames * channels,)).copy()
+                    chunk = chunk.reshape(frames, channels)
+                elif self.format.bits == 16:
+                    buf = np.ctypeslib.as_array(cast(data, POINTER(ctypes.c_int16)), shape=(frames * channels,)).copy()
+                    chunk = (buf.astype(np.float32) / 32768.0).reshape(frames, channels)
+                else:  # 24/32-bit integer containers
+                    buf = np.ctypeslib.as_array(cast(data, POINTER(ctypes.c_int32)), shape=(frames * channels,)).copy()
+                    chunk = (buf.astype(np.float32) / 2147483648.0).reshape(frames, channels)
+                chunks.append(chunk)
+            self.capture.ReleaseBuffer(frames)
+        if not chunks:
+            return np.zeros((0, channels), dtype=np.float32)
+        return np.concatenate(chunks, axis=0)
+
+    def close(self) -> None:
+        try:
+            self.client.Stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+class RenderStream:
+    """Plays float32 stereo on one output; Windows converts to its format."""
+
+    def __init__(self, endpoint_id: str, buffer_ms: int = 120) -> None:
+        self.client = _activate(_device(endpoint_id))
+        mix, _raw = _mix_format(self.client)
+        self.rate = mix.rate
+        self.channels = 2
+        fmt = WAVEFORMATEXTENSIBLE()
+        fmt.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE
+        fmt.Format.nChannels = 2
+        fmt.Format.nSamplesPerSec = self.rate
+        fmt.Format.wBitsPerSample = 32
+        fmt.Format.nBlockAlign = 8
+        fmt.Format.nAvgBytesPerSec = self.rate * 8
+        fmt.Format.cbSize = 22
+        fmt.Samples.wValidBitsPerSample = 32
+        fmt.dwChannelMask = 0x3
+        fmt.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
+        self._fmt = fmt
+        self.client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+            buffer_ms * REFTIMES_PER_MS,
+            0,
+            cast(ctypes.pointer(fmt), POINTER(_PycawWaveFormat)),
+            None,
+        )
+        self.buffer_frames = int(self.client.GetBufferSize())
+        unknown = self.client.GetService(byref(IAudioRenderClient._iid_))
+        self.render = unknown.QueryInterface(IAudioRenderClient)
+        self._started = False
+
+    def queued(self) -> int:
+        return int(self.client.GetCurrentPadding())
+
+    def free(self) -> int:
+        return self.buffer_frames - self.queued()
+
+    def write(self, frames: np.ndarray) -> None:
+        count = int(frames.shape[0])
+        if count <= 0:
+            return
+        data = np.ascontiguousarray(frames[:, :2], dtype=np.float32)
+        pointer = self.render.GetBuffer(count)
+        ctypes.memmove(pointer, data.ctypes.data, data.nbytes)
+        self.render.ReleaseBuffer(count, 0)
+        if not self._started:
+            self.client.Start()
+            self._started = True
+
+    def close(self) -> None:
+        try:
+            self.client.Stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# ------------------------------------------------------- endpoint volume
+
+
+def _endpoint_volume(endpoint_id: str):
+    from pycaw.pycaw import IAudioEndpointVolume
+
+    unknown = _device(endpoint_id).Activate(IAudioEndpointVolume._iid_, comtypes.CLSCTX_ALL, None)
+    return unknown.QueryInterface(IAudioEndpointVolume)
+
+
+def output_level_db(endpoint_id: str) -> float:
+    """The Windows volume of an output, in dB (0 = full)."""
+    return float(_endpoint_volume(endpoint_id).GetMasterVolumeLevel())
+
+
+def is_muted(endpoint_id: str) -> bool:
+    return bool(_endpoint_volume(endpoint_id).GetMute())
+
+
+def set_muted(endpoint_id: str, muted: bool) -> None:
+    _endpoint_volume(endpoint_id).SetMute(1 if muted else 0, None)

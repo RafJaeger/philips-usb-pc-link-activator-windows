@@ -15,6 +15,7 @@ levels.
 from __future__ import annotations
 
 import math
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -193,13 +194,21 @@ class SoftwareVolume:
         manager = device.AudioSessionManager
         enumerator = manager.GetSessionEnumerator()
         sessions = []
+        own = os.getpid()
         for index in range(enumerator.GetCount()):
             control = enumerator.GetSession(index)
             if control is None:
                 continue
             control2 = control.QueryInterface(IAudioSessionControl2)
-            if control2 is not None:
-                sessions.append(AudioSession(control2))
+            if control2 is None:
+                continue
+            session = AudioSession(control2)
+            # Our own sound is Surround Link, already at the Windows volume of
+            # the virtual card: scaling it here would make this stereo quieter
+            # than the others.
+            if getattr(session, "ProcessId", 0) == own:
+                continue
+            sessions.append(session)
         return sessions
 
     def _apply(self, device) -> None:

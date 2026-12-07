@@ -179,6 +179,25 @@ long free text) scrolls; clock, PC, internet and notices stay still. Notices
   write, and the original owner/permissions are restored). If that still
   fails, Equalizer APO's own Device Selector opens as a fallback.
 
+## Surround Link
+
+A separate tab that joins up to 10 Philips stereos on USB into one home
+theater. Windows plays to VB-CABLE (not bundled; the tab links to its download
+page and the user installs it), the app reads that virtual 5.1/7.1 output and
+sends each channel to the right stereo.
+
+- Modes: all stereos playing the same music, 5.1, 7.1, 9.1, 7.1.4 or a custom
+  layout. Each stereo has a left and a right speaker, and each can take any
+  role (front, center, surround, rear, height, sub or off).
+- Room map: drag the speakers around the listening spot; distance sets the
+  delay and level of each one. Trim, mute and polarity per speaker, plus a test
+  tone.
+- Bass management with a linear-phase crossover for the sub, so the sub and the
+  other speakers stay in time.
+- Stereo sources are spread to the surround speakers (Pro Logic style), and the
+  stereos are kept in sync with each other by small rate corrections.
+- Volume stays on the Windows volume while Surround Link is on.
+
 ## Song Title on the Display
 
 Enable `Mostrar musica no visor do radio` (on by default). The control channel

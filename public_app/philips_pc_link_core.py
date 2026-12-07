@@ -58,7 +58,18 @@ def set_volume_mode(mode: str) -> None:
 
 
 def get_volume_mode() -> str:
-    return _volume_mode
+    # With Surround Link on, the sound goes to the virtual card and from there
+    # to every stereo: the volume keys must move that master volume, not the
+    # volume of the first stereo alone.
+    return "windows" if _surround_active else _volume_mode
+
+
+_surround_active = False
+
+
+def set_surround_active(active: bool) -> None:
+    global _surround_active
+    _surround_active = bool(active)
 
 MEDIA_KEYS = {
     0: ("Play/Pause", 0xB3),
@@ -291,20 +302,27 @@ def detect_profile() -> DeviceProfile | None:
 
 
 def detect_usb_connection() -> tuple[DeviceProfile | None, str | None]:
+    """First stereo's profile and a key naming every stereo on USB.
+
+    The key is "bus:addr:rev" per stereo joined by "|": it changes when any
+    stereo is plugged, unplugged or restarts (new address).
+    """
+    first: DeviceProfile | None = None
+    keys: list[str] = []
     try:
         with usb1.USBContext() as ctx:
             for dev in ctx.getDeviceIterator(skip_on_error=True):
                 profile = find_profile_by_usb_id(dev.getVendorID(), dev.getProductID())
                 if profile is None:
                     continue
-                key = (
+                first = first or profile
+                keys.append(
                     f"{dev.getBusNumber()}:{dev.getDeviceAddress()}:"
                     f"{dev.getbcdDevice():04x}"
                 )
-                return profile, key
     except Exception:
         pass
-    return None, None
+    return first, ("|".join(sorted(keys)) or None)
 
 
 def get_status() -> DeviceStatus:
@@ -423,61 +441,97 @@ def send_pc_link_enable(
 def _send_pc_link_enable(
     active_profile: DeviceProfile, family: str, safe_mode: bool = False
 ) -> tuple[str, bool]:
-    """Activate the unit; returns the log text and whether the A544 mailbox is in."""
+    """Activate every stereo on USB (home theater uses several).
+
+    Returns the log text and whether the A544 mailbox is in on the first
+    stereo, the one whose display and buttons the app drives.
+    """
     with USB_LOCK:
         with usb1.USBContext() as ctx:
-            dev = _find_device(ctx, active_profile)
-            if dev is None:
+            found = _find_all_devices(ctx)
+            if not found:
                 raise RuntimeError(f"{active_profile.display_name} {active_profile.vid_pid_label} nao encontrado.")
-            try:
-                serial = dev.getSerialNumber()
-            except Exception:
-                serial = "desconhecido"
-            revision = dev.getbcdDevice()
-            handle = dev.open()
-            try:
-                lines = [
-                    f"{active_profile.display_name} encontrado: bus={dev.getBusNumber()} "
-                    f"addr={dev.getDeviceAddress()} serial={serial!r} revisao={revision:04x}",
-                ]
-                if family == "MCM":
-                    if uses_legacy_transport(active_profile.product_id):
-                        raise RuntimeError(
-                            f"O modo MCM (Sound Agent) usa o chip 0471:0111; este aparelho e "
-                            f"{active_profile.vid_pid_label}. Escolha FWM/FWC."
-                        )
-                    if not safe_mode:
-                        lines.append(
-                            initialize_mcm_sound_agent(handle, revision=revision)
-                        )
-                        return "\n".join(lines), True
-                    lines.append(
-                        "Modo seguro: o radio reiniciou depois da ativacao do Sound Agent, "
-                        "entao sera feita so a ativacao simples do PC Link (sem gravar codigo no chip)."
-                    )
+            # The selected profile's unit first (it keeps display and buttons).
+            found.sort(key=lambda item: item[1].product_id != active_profile.product_id)
+            lines: list[str] = []
+            mailbox = False
+            errors: list[str] = []
+            for index, (dev, profile) in enumerate(found):
+                try:
+                    text, installed = _activate_device(dev, profile, family, safe_mode)
+                except Exception as exc:  # noqa: BLE001
+                    if index == 0:
+                        raise
+                    errors.append(f"Radio {index + 1}: {exc}")
+                    continue
+                if len(found) > 1:
+                    text = f"Radio {index + 1}: " + text
+                lines.append(text)
+                if index == 0:
+                    mailbox = installed
+            lines.extend(errors)
+            return "\n".join(lines), mailbox
 
-                for packet in active_profile.pc_link_packets:
-                    sent = handle.controlWrite(
-                        packet.request_type,
-                        packet.request,
-                        packet.value,
-                        packet.index,
-                        packet.payload,
-                        timeout=1000,
-                    )
-                    if sent != len(packet.payload):
-                        raise RuntimeError(
-                            f"Transferencia incompleta em 0x{packet.index:04x}: enviados "
-                            f"{sent} de {len(packet.payload)} bytes."
-                        )
-                    lines.append(
-                        f"PC Link: wIndex=0x{packet.index:04x} sent="
-                        f"{sent}/{len(packet.payload)}"
-                    )
-                    time.sleep(0.03)
-                return "\n".join(lines), False
-            finally:
-                handle.close()
+
+def _find_all_devices(ctx: usb1.USBContext) -> list:
+    found = []
+    for dev in ctx.getDeviceIterator(skip_on_error=True):
+        profile = find_profile_by_usb_id(dev.getVendorID(), dev.getProductID())
+        if profile is not None:
+            found.append((dev, profile))
+    return found
+
+
+def _activate_device(dev, active_profile: DeviceProfile, family: str, safe_mode: bool) -> tuple[str, bool]:
+    try:
+        serial = dev.getSerialNumber()
+    except Exception:
+        serial = "desconhecido"
+    revision = dev.getbcdDevice()
+    handle = dev.open()
+    try:
+        lines = [
+            f"{active_profile.display_name} encontrado: bus={dev.getBusNumber()} "
+            f"addr={dev.getDeviceAddress()} serial={serial!r} revisao={revision:04x}",
+        ]
+        if family == "MCM":
+            if uses_legacy_transport(active_profile.product_id):
+                raise RuntimeError(
+                    f"O modo MCM (Sound Agent) usa o chip 0471:0111; este aparelho e "
+                    f"{active_profile.vid_pid_label}. Escolha FWM/FWC."
+                )
+            if not safe_mode:
+                lines.append(
+                    initialize_mcm_sound_agent(handle, revision=revision)
+                )
+                return "\n".join(lines), True
+            lines.append(
+                "Modo seguro: o radio reiniciou depois da ativacao do Sound Agent, "
+                "entao sera feita so a ativacao simples do PC Link (sem gravar codigo no chip)."
+            )
+
+        for packet in active_profile.pc_link_packets:
+            sent = handle.controlWrite(
+                packet.request_type,
+                packet.request,
+                packet.value,
+                packet.index,
+                packet.payload,
+                timeout=1000,
+            )
+            if sent != len(packet.payload):
+                raise RuntimeError(
+                    f"Transferencia incompleta em 0x{packet.index:04x}: enviados "
+                    f"{sent} de {len(packet.payload)} bytes."
+                )
+            lines.append(
+                f"PC Link: wIndex=0x{packet.index:04x} sent="
+                f"{sent}/{len(packet.payload)}"
+            )
+            time.sleep(0.03)
+        return "\n".join(lines), False
+    finally:
+        handle.close()
 
 
 _FRIENDLY_NAME_KEY = ("{a45c254e-df1c-4efd-8020-67d146a850e0}", 14)  # PKEY_Device_FriendlyName

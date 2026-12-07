@@ -3,6 +3,7 @@ libusb1>=3.3
 libusb-package>=1.0
 pycaw
 comtypes>=1.4
+numpy>=2.0
 pyinstaller>=6.0
 winrt-runtime>=3.2
 winrt-Windows.Foundation>=3.2
