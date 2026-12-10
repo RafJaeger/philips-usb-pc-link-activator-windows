@@ -13,6 +13,8 @@ APO reloads it as soon as it changes.
 
 from __future__ import annotations
 
+from i18n import tr
+
 import json
 import winreg
 from dataclasses import dataclass, field
@@ -161,12 +163,12 @@ class ApoStatus:
     @property
     def summary(self) -> str:
         if not self.installed:
-            return "Equalizador nao instalado. Clique em Ativar equalizador."
+            return tr("Equalizador nao instalado. Clique em Ativar equalizador.")
         if not self.on_philips:
-            return "Equalizer APO instalado, mas nao ativo na saida Philips. Clique em Ativar equalizador."
+            return tr("Equalizer APO instalado, mas nao ativo na saida Philips. Clique em Ativar equalizador.")
         if not self.include_ready:
-            return "Equalizer APO ativo, mas sem a configuracao do app. Clique em Ativar equalizador."
-        return "Equalizador ativo na saida Philips."
+            return tr("Equalizer APO ativo, mas sem a configuracao do app. Clique em Ativar equalizador.")
+        return tr("Equalizador ativo na saida Philips.")
 
 
 def philips_has_apo(endpoint_ids: list[str] | None = None) -> bool:
@@ -219,7 +221,7 @@ def write_config(settings: EqualizerSettings, folder: Path | None = None) -> Pat
     """Write the curve (no admin needed: the config folder is user-writable)."""
     target_dir = folder or config_dir()
     if target_dir is None:
-        raise RuntimeError("Equalizer APO nao esta instalado.")
+        raise RuntimeError(tr("Equalizer APO nao esta instalado."))
     target = Path(target_dir) / CONFIG_FILE_NAME
     temporary = target.with_suffix(".tmp")
     temporary.write_text(build_config(settings), encoding="utf-8")

@@ -21,6 +21,8 @@ the current mode for a moment, then the mode resumes.
 
 from __future__ import annotations
 
+from i18n import tr
+
 import threading
 import time
 from collections.abc import Callable
@@ -30,24 +32,24 @@ from pc_link_protocol import MAX_TEXT_CHARS, MediaInfo, display_line, display_te
 
 MODES = ("music", "clock", "pc", "net", "text", "auto")
 MODE_LABELS = {
-    "music": "MUSICA",
-    "clock": "RELOGIO",
+    "music": tr("MUSICA"),
+    "clock": tr("RELOGIO"),
     "pc": "PC",
     "net": "INTERNET",
-    "text": "TEXTO",
+    "text": tr("TEXTO"),
     "auto": "AUTO",
 }
 EFFECTS = ("scroll", "bounce", "type")
 # Names shown in the app.
 MODE_NAMES = {
-    "music": "Musica",
-    "clock": "Relogio",
-    "pc": "PC (CPU e RAM)",
-    "net": "Internet (download e upload)",
-    "text": "Texto livre",
-    "auto": "Auto (alternar)",
+    "music": tr("Musica"),
+    "clock": tr("Relogio"),
+    "pc": tr("PC (CPU e RAM)"),
+    "net": tr("Internet (download e upload)"),
+    "text": tr("Texto livre"),
+    "auto": tr("Auto (alternar)"),
 }
-EFFECT_NAMES = {"scroll": "Rolar", "bounce": "Quicar", "type": "Digitar"}
+EFFECT_NAMES = {"scroll": tr("Rolar"), "bounce": tr("Quicar"), "type": tr("Digitar")}
 
 STEP_S = 0.33          # one character per step (the unit follows ~3/s)
 HOLD_S = 1.6           # pause at the start of a scrolling line
@@ -398,7 +400,7 @@ class DisplayComposer:
         if previous is None or previous == status:
             return
         if status == "paused":
-            self.notify("PAUSA", now, 1.6)
+            self.notify(tr("PAUSA"), now, 1.6)
         elif status == "playing" and previous in ("paused", "stopped"):
             self.notify("PLAY", now, 1.2)
 

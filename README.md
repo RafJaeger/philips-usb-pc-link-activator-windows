@@ -21,6 +21,7 @@ Windows as `Philips Audio Set` with USB ID `0471:0111`.
 - Surround Link: up to 10 stereos playing together as a home theater (stereo, 5.1, 7.1, 9.1, 7.1.4 or custom).
   Other stereos on the PC's audio jacks can join too, and VB-CABLE is installed from the app.
 - Includes diagnostics for remote-control button capture and new model support.
+- In Portuguese, English and Spanish (follows Windows, or pick one in Settings).
 
 Source code, driver notes, build instructions and release docs are in
 [`public_app`](public_app/README.md).

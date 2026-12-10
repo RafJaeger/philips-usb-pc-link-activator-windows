@@ -14,6 +14,8 @@ cable from stereo to 7.1, say), the capture is opened again by itself.
 
 from __future__ import annotations
 
+from i18n import tr
+
 import sys
 import threading
 import time
@@ -210,7 +212,7 @@ class HomeTheaterEngine:
             with self._lock:
                 config = self._config
             if config is None or not config.source_id:
-                raise RuntimeError("Escolha a placa de som virtual (VB-CABLE) como fonte do som.")
+                raise RuntimeError(tr("Escolha a placa de som virtual (VB-CABLE) como fonte do som."))
             while not self._stop.is_set():
                 if state.capture is None:
                     if not self._open_source(state):
@@ -220,7 +222,7 @@ class HomeTheaterEngine:
                 time.sleep(0.003)
         except Exception as exc:  # noqa: BLE001
             self._set_status(error=str(exc), running=False, playing=False)
-            self._log(f"Surround Link parou: {exc}")
+            self._log(tr("Surround Link parou: {0}").format(exc))
         finally:
             for out in state.outputs:
                 if out.stream is not None:
@@ -247,9 +249,9 @@ class HomeTheaterEngine:
         except Exception as exc:  # noqa: BLE001 - not installed yet, unplugged...
             state.next_source_try = now + SOURCE_RETRY_S
             if not state.waiting_logged:
-                self._log(f"Surround Link: esperando a placa de som virtual ({exc}).")
+                self._log(tr("Surround Link: esperando a placa de som virtual ({0}).").format(exc))
                 state.waiting_logged = True
-            self._set_status(error="Esperando a placa de som virtual...", playing=False)
+            self._set_status(error=tr("Esperando a placa de som virtual..."), playing=False)
             return False
         fmt = capture.format
         source = ht.channel_names(fmt.channel_mask, fmt.channels)
@@ -285,8 +287,7 @@ class HomeTheaterEngine:
         )
         live = len([r for r in config.radios if r.enabled])
         self._log(
-            f"Surround Link ligado: fonte {layout}, {fmt.rate} Hz, {live} {'radio' if live == 1 else 'radios'}, "
-            f"atraso de {self._latency(state.renderer):.0f} ms."
+            tr("Surround Link ligado: fonte {0}, {1} Hz, {2} {3}, atraso de {4:.0f} ms.").format(layout, fmt.rate, live, tr('radio') if live == 1 else tr('radios'), self._latency(state.renderer))
         )
         return True
 
@@ -329,8 +330,8 @@ class HomeTheaterEngine:
             state.capture.close()
             state.capture = None
             state.next_source_try = time.monotonic() + SOURCE_RETRY_S
-            self._log(f"Surround Link: a placa virtual mudou ou saiu ({exc}). Reconectando...")
-            self._set_status(error="Reconectando a placa de som virtual...", playing=False)
+            self._log(tr("Surround Link: a placa virtual mudou ou saiu ({0}). Reconectando...").format(exc))
+            self._set_status(error=tr("Reconectando a placa de som virtual..."), playing=False)
             return
         now = time.monotonic()
         if block.shape[0]:
@@ -442,7 +443,7 @@ class HomeTheaterEngine:
                 out.status.connected = False
                 out.status.error = str(exc)
                 out.next_retry = time.monotonic() + RETRY_S
-                self._log(f"Surround Link: {out.radio.name} saiu ({exc}). Tentando de novo.")
+                self._log(tr("Surround Link: {0} saiu ({1}). Tentando de novo.").format(out.radio.name, exc))
         if reopen:
             self._open_outputs(outputs, rate)
 

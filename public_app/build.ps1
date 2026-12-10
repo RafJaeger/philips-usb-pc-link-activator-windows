@@ -98,6 +98,8 @@ python -m PyInstaller `
     --add-data "THIRD_PARTY_NOTICES.md;." `
     --add-data "vendor\equalizerapo;vendor\equalizerapo" `
     --collect-submodules winrt `
+    --hidden-import i18n_en `
+    --hidden-import i18n_es `
     app.py
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller failed (exit code $LASTEXITCODE). If dist is locked, close the running app first."

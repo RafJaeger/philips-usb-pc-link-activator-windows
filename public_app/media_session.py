@@ -8,6 +8,8 @@ monitor stays empty and transport commands fall back to media keys.
 
 from __future__ import annotations
 
+from i18n import tr
+
 import asyncio
 import ctypes
 import threading
@@ -97,7 +99,7 @@ class MediaMonitor:
         if self._thread is not None and self._thread.is_alive():
             return
         if not self.available:
-            self.last_error = "API de midia do Windows indisponivel; usando teclas de midia."
+            self.last_error = tr("API de midia do Windows indisponivel; usando teclas de midia.")
             return
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="WindowsMediaSession", daemon=True)
@@ -123,7 +125,7 @@ class MediaMonitor:
         try:
             loop.run_until_complete(self._poll_forever())
         except Exception as exc:  # noqa: BLE001
-            self.last_error = f"Monitor de midia parou: {exc}"
+            self.last_error = tr("Monitor de midia parou: {0}").format(exc)
         finally:
             self._loop = None
             loop.close()

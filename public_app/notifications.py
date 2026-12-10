@@ -8,6 +8,8 @@ permission (Settings > Privacy > Notifications) when needed.
 
 from __future__ import annotations
 
+from i18n import tr
+
 import asyncio
 import threading
 from collections.abc import Callable
@@ -59,7 +61,7 @@ class NotificationWatcher:
     def start(self) -> None:
         if self.running or not notifications_available():
             if not notifications_available():
-                self._status("Notificacoes do Windows indisponiveis nesta versao do Windows.")
+                self._status(tr("Notificacoes do Windows indisponiveis nesta versao do Windows."))
             return
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="WindowsNotifications", daemon=True)
@@ -83,7 +85,7 @@ class NotificationWatcher:
         try:
             loop.run_until_complete(self._watch())
         except Exception as exc:  # noqa: BLE001
-            self._status(f"Notificacoes do Windows: parou ({exc}).")
+            self._status(tr("Notificacoes do Windows: parou ({0}).").format(exc))
         finally:
             loop.close()
 
@@ -98,11 +100,11 @@ class NotificationWatcher:
         self.allowed = status == ACCESS_ALLOWED
         if not self.allowed:
             self._status(
-                "Notificacoes do Windows: acesso negado. Libere em Configuracoes > Privacidade > "
-                "Notificacoes (acesso as notificacoes)."
+                tr("Notificacoes do Windows: acesso negado. Libere em Configuracoes > Privacidade > "
+                "Notificacoes (acesso as notificacoes).")
             )
             return
-        self._status("Notificacoes do Windows no visor: ligadas.")
+        self._status(tr("Notificacoes do Windows no visor: ligadas."))
         seen: set[int] | None = None
         while not self._stop.is_set():
             try:

@@ -8,6 +8,8 @@ it (Windows asks for permission, and asks again for the driver).
 
 from __future__ import annotations
 
+from i18n import tr
+
 import ctypes
 import os
 import platform
@@ -51,13 +53,13 @@ def download_pack(folder: Path, progress: Callable[[str], None] = lambda _t: Non
             errors.append(f"{url.rsplit('/', 1)[-1]}: {exc}")
             continue
         if len(data) > MAX_PACK_BYTES or not data.startswith(b"PK"):
-            errors.append(f"{url.rsplit('/', 1)[-1]}: arquivo estranho")
+            errors.append(tr("{0}: arquivo estranho").format(url.rsplit('/', 1)[-1]))
             continue
         path = folder / url.rsplit("/", 1)[-1]
         path.write_bytes(data)
-        progress(f"Baixado {path.name} ({len(data) // 1024} KB).")
+        progress(tr("Baixado {0} ({1} KB).").format(path.name, len(data) // 1024))
         return path
-    raise InstallError("Nao consegui baixar o VB-CABLE (" + "; ".join(errors) + ").")
+    raise InstallError(tr("Nao consegui baixar o VB-CABLE (") + "; ".join(errors) + ").")
 
 
 def setup_name() -> str:
@@ -77,7 +79,7 @@ def extract_pack(zip_path: Path, folder: Path) -> Path:
             if member.is_dir():
                 continue
             if name.startswith("/") or ".." in name.split("/") or ":" in name:
-                raise InstallError(f"O pacote tem um nome de arquivo estranho: {member.filename}")
+                raise InstallError(tr("O pacote tem um nome de arquivo estranho: {0}").format(member.filename))
             target = folder / name
             target.parent.mkdir(parents=True, exist_ok=True)
             with pack.open(member) as source:
@@ -86,7 +88,7 @@ def extract_pack(zip_path: Path, folder: Path) -> Path:
     for path in folder.rglob("*.exe"):
         if path.name.lower() == wanted:
             return path
-    raise InstallError(f"O pacote nao tem o {setup_name()}.")
+    raise InstallError(tr("O pacote nao tem o {0}.").format(setup_name()))
 
 
 # ---------------------------------------------------------------- signature
@@ -207,10 +209,10 @@ def signer_name(path: Path) -> str:
 def check_setup(path: Path) -> str:
     """Raise unless the setup program is signed by VB-Audio. Returns the signer."""
     if not signature_ok(path):
-        raise InstallError("A assinatura digital do instalador nao confere. Nada foi instalado.")
+        raise InstallError(tr("A assinatura digital do instalador nao confere. Nada foi instalado."))
     name = signer_name(path)
     if not any(word in name.lower() for word in SIGNERS):
-        raise InstallError(f"O instalador esta assinado por '{name}', nao pela VB-Audio. Nada foi instalado.")
+        raise InstallError(tr("O instalador esta assinado por '{0}', nao pela VB-Audio. Nada foi instalado.").format(name))
     return name
 
 
@@ -252,8 +254,8 @@ def run_setup(path: Path, timeout_s: float = 600.0) -> int:
     if not shell32.ShellExecuteExW(ctypes.byref(info)):
         error = ctypes.GetLastError()
         if error == 1223:  # ERROR_CANCELLED
-            raise InstallError("A instalacao foi cancelada na pergunta do Windows.")
-        raise InstallError(f"Nao consegui abrir o instalador (erro {error}).")
+            raise InstallError(tr("A instalacao foi cancelada na pergunta do Windows."))
+        raise InstallError(tr("Nao consegui abrir o instalador (erro {0}).").format(error))
     kernel32 = ctypes.WinDLL("kernel32")
     kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
@@ -272,19 +274,19 @@ def install(progress: Callable[[str], None] = lambda _t: None,
     """Download, check and install VB-CABLE. Returns a line for the user."""
     folder = Path(tempfile.mkdtemp(prefix="vbcable_"))
     try:
-        progress("Baixando o VB-CABLE do site da VB-Audio...")
+        progress(tr("Baixando o VB-CABLE do site da VB-Audio..."))
         pack = download_pack(folder, progress)
         setup = extract_pack(pack, folder / "pack")
         check_setup(setup)
-        progress("Instalando. Confirme as perguntas do Windows.")
+        progress(tr("Instalando. Confirme as perguntas do Windows."))
         run_setup(setup)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     for _ in range(20):  # the new output shows up a few seconds later
         if cable_present():
-            return "VB-CABLE instalado."
+            return tr("VB-CABLE instalado.")
         time.sleep(0.5)
-    return "Instalacao terminada. Se o VB-CABLE nao aparecer, reinicie o PC."
+    return tr("Instalacao terminada. Se o VB-CABLE nao aparecer, reinicie o PC.")
 
 
 def open_site() -> None:

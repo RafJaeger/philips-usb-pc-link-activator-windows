@@ -8,6 +8,8 @@ clients are declared here.
 
 from __future__ import annotations
 
+from i18n import tr
+
 import ctypes
 import re
 from ctypes import POINTER, Structure, Union, byref, c_float, cast
@@ -279,8 +281,7 @@ class RenderStream:
             mask = mix.channel_mask or DEFAULT_CHANNEL_MASKS.get(channels, 0)
             if channel_offset < 0 or channel_offset + 2 > channels:
                 raise StereoOnlyOutput(
-                    f"a saida esta com {channels} canais no Windows. "
-                    "Para usar esse conector, deixe ela em 5.1 ou 7.1"
+                    tr("a saida esta com {0} canais no Windows. Para usar esse conector, deixe ela em 5.1 ou 7.1").format(channels)
                 )
             self.offset = channel_offset
         self.channels = channels

@@ -13,6 +13,8 @@ Tasks:
 """
 from __future__ import annotations
 
+from i18n import tr
+
 import ctypes
 import os
 import re
@@ -101,8 +103,8 @@ def run_as_admin(task: str, arguments: list[str] | None = None) -> tuple[int, st
     if not shell32.ShellExecuteExW(ctypes.byref(info)):
         error = ctypes.get_last_error()
         if error == ERROR_CANCELLED:
-            return 1, "Permissao de administrador negada."
-        return 1, f"Nao foi possivel pedir permissao de administrador (erro {error})."
+            return 1, tr("Permissao de administrador negada.")
+        return 1, tr("Nao foi possivel pedir permissao de administrador (erro {0}).").format(error)
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
@@ -137,7 +139,7 @@ def main(argv: list[str]) -> int:
         sys.stdout = sys.stderr = stream
     try:
         if not ctypes.windll.shell32.IsUserAnAdmin():
-            raise RuntimeError("Esta tarefa precisa de permissao de administrador.")
+            raise RuntimeError(tr("Esta tarefa precisa de permissao de administrador."))
         tasks = {
             "install-driver": lambda: install_driver(Path(rest[0])),
             "restore-driver": restore_driver,
@@ -212,12 +214,12 @@ def check_inf_targets_control_only(inf_text: str) -> None:
     allowed = {f"VID_0471&PID_{pid}&{mi}" for pid, mi in CONTROL_TARGETS}
     match = re.search(r'(?im)^\s*DeviceID\s*=\s*"([^"]+)"\s*$', inf_text)
     if not match or match.group(1).upper() not in allowed:
-        raise RuntimeError("INF recusado: o DeviceID nao e uma interface de controle permitida.")
+        raise RuntimeError(tr("INF recusado: o DeviceID nao e uma interface de controle permitida."))
     if not re.search(r"(?im)^\s*%DeviceName%\s*=\s*USB_Install\s*,\s*USB\\%DeviceID%\s*$", inf_text):
-        raise RuntimeError("INF recusado: a linha de instalacao nao usa USB\\%DeviceID%.")
+        raise RuntimeError(tr("INF recusado: a linha de instalacao nao usa USB\\%DeviceID%."))
     for named in re.findall(r"VID_0471&PID_[0-9A-F]{4}&MI_[0-9A-F]{2}", inf_text.upper()):
         if named not in allowed:
-            raise RuntimeError(f"INF recusado: menciona {named}, que nao e a interface de controle.")
+            raise RuntimeError(tr("INF recusado: menciona {0}, que nao e a interface de controle.").format(named))
 
 
 # Older name kept for callers and tests.
@@ -227,7 +229,7 @@ check_inf_targets_mi03_only = check_inf_targets_control_only
 def _package_file(driver_dir: Path, pattern: str) -> Path:
     found = sorted(driver_dir.glob(pattern))
     if len(found) != 1:
-        raise FileNotFoundError(f"Esperado um arquivo {pattern} em {driver_dir}, encontrados {len(found)}.")
+        raise FileNotFoundError(tr("Esperado um arquivo {0} em {1}, encontrados {2}.").format(pattern, driver_dir, len(found)))
     return found[0]
 
 
@@ -263,7 +265,7 @@ def trust_certificate(cer_path: Path) -> None:
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
             crypt32.CertCloseStore(store, 0)
-    print("Certificado do driver confiavel em Root e TrustedPublisher.")
+    print(tr("Certificado do driver confiavel em Root e TrustedPublisher."))
 
 
 def install_driver(driver_dir: Path) -> None:
@@ -276,45 +278,53 @@ def install_driver(driver_dir: Path) -> None:
     nodes = _philips_nodes()
     for node in _with_prefix(nodes, AUDIO_PREFIXES):
         if is_winusb(node.service):
-            raise RuntimeError(f"A interface de audio esta com WinUSB ({node.instance_id}). Restaure antes.")
+            raise RuntimeError(tr("A interface de audio esta com WinUSB ({0}). Restaure antes.").format(node.instance_id))
         print(f"Audio preservado: {node.instance_id} servico={node.service}")
 
     code = pnputil("/add-driver", str(inf), "/install")
     if code not in (0, 3010):
-        raise RuntimeError(f"pnputil /add-driver falhou (codigo {code}).")
+        raise RuntimeError(tr("pnputil /add-driver falhou (codigo {0}).").format(code))
     pnputil("/scan-devices")
 
     nodes = _philips_nodes()
     for node in _with_prefix(nodes, AUDIO_PREFIXES):
         if is_winusb(node.service):
-            raise RuntimeError(f"Verificacao falhou: a interface de audio ficou com WinUSB ({node.instance_id}).")
+            raise RuntimeError(tr("Verificacao falhou: a interface de audio ficou com WinUSB ({0}).").format(node.instance_id))
     controls = [n for n in _with_prefix(nodes, CONTROL_PREFIXES) if n.present]
     for node in controls:
         print(f"Controle: {node.instance_id} servico={node.service}")
     if controls and not any(is_winusb(n.service) for n in controls):
-        raise RuntimeError("Verificacao falhou: a interface de controle esta conectada mas sem WinUSB.")
-    print("Driver instalado somente na interface de controle.")
+        raise RuntimeError(tr("Verificacao falhou: a interface de controle esta conectada mas sem WinUSB."))
+    print(tr("Driver instalado somente na interface de controle."))
 
 
 def restore_driver() -> None:
     nodes = _philips_nodes()
     targets = [n for n in _with_prefix(nodes, CONTROL_PREFIXES) if is_winusb(n.service)]
     if not targets:
-        print("A interface de controle nao esta com WinUSB; nada para restaurar.")
+        print(tr("A interface de controle nao esta com WinUSB; nada para restaurar."))
         return
     removed: set[str] = set()
+    failed: list[str] = []
     for node in targets:
         inf = node.inf_name
         if not inf or not re.fullmatch(r"oem\d+\.inf", inf, re.IGNORECASE):
-            raise RuntimeError(f"INF '{inf}' de {node.instance_id} nao e de terceiros; use o Gerenciador de Dispositivos.")
+            raise RuntimeError(tr("INF '{0}' de {1} nao e de terceiros; use o Gerenciador de Dispositivos.").format(inf, node.instance_id))
         if inf.lower() in removed:
             continue
+        # pnputil can uninstall the package and still return an error for the
+        # delete step that follows (the package is already gone). What counts
+        # is the driver the interface ends up with, checked below.
         code = pnputil("/delete-driver", inf, "/uninstall", "/force")
         if code not in (0, 3010):
-            raise RuntimeError(f"pnputil /delete-driver {inf} falhou (codigo {code}).")
+            failed.append(tr("pnputil /delete-driver {0} devolveu o codigo {1}").format(inf, code))
         removed.add(inf.lower())
     pnputil("/scan-devices")
+    still_winusb = False
     for node in _with_prefix(_philips_nodes(), CONTROL_PREFIXES):
         if node.present:
             print(f"Controle agora: {node.instance_id} servico={node.service}")
-    print("Controle devolvido ao Windows. Se ainda aparecer WinUSB, tire e coloque o cabo USB.")
+            still_winusb = still_winusb or is_winusb(node.service)
+    if still_winusb and failed:
+        raise RuntimeError("; ".join(failed) + tr(". O controle continua com WinUSB."))
+    print(tr("Controle devolvido ao Windows. Se ainda aparecer WinUSB, tire e coloque o cabo USB."))

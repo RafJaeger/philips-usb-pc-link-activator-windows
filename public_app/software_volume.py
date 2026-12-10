@@ -14,6 +14,8 @@ levels.
 
 from __future__ import annotations
 
+from i18n import tr
+
 import math
 import os
 import threading
@@ -163,7 +165,7 @@ class SoftwareVolume:
                 except Exception as exc:  # noqa: BLE001 - device unplugged etc.
                     device = None
                     next_lookup = 0.0
-                    self._status(f"Volume por software: aguardando a saida Philips ({exc}).")
+                    self._status(tr("Volume por software: aguardando a saida Philips ({0}).").format(exc))
                 self._stop.wait(self._poll_s)
             if device is not None and not restored:
                 try:
@@ -225,7 +227,7 @@ class SoftwareVolume:
             if abs(level - current) > 0.001:
                 volume.SetMasterVolume(level, None)
         self._levels.forget_missing(keys)
-        self._status("Volume do Windows corrigido na saida Philips (aplicado no proprio som).")
+        self._status(tr("Volume do Windows corrigido na saida Philips (aplicado no proprio som)."))
 
     def _restore(self, device) -> None:
         for session in self._sessions(device):
@@ -234,4 +236,4 @@ class SoftwareVolume:
             volume.SetMasterVolume(self._levels.restore_level(key), None)
         self._levels = SessionLevels()
         self.last_gain = None
-        self._status("Volume por software desligado; saida Philips sem atenuacao.")
+        self._status(tr("Volume por software desligado; saida Philips sem atenuacao."))

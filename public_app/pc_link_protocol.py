@@ -440,8 +440,7 @@ class PcLinkSession:
             self.state.disabled_until = self._monotonic() + 30.0
             self.state.failures = 0
             return (
-                f"PC Link: o aparelho nao confirmou respostas ({exc}); "
-                "respostas pausadas por 30 segundos."
+                f"PC Link: o aparelho nao confirmou respostas ({exc}); respostas pausadas por 30 segundos."
             )
         return f"PC Link: falha ao responder: {exc}"
 

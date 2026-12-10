@@ -43,6 +43,8 @@ USB\VID_0471&PID_0111&MI_03
   be mapped safely for additional models.
 - Provides startup and auto-reactivation options for daily use.
 - Saves the selected device family (`FWM/FWC` or `MCM`) between app launches.
+- In Portuguese, English and Spanish. *Automatic* follows the Windows display
+  language; the choice is in Settings and the app restarts to apply it.
 - Shows the current song on the stereo display: it answers the stereo's
   title/artist/album requests with the track playing in Windows (the same data
   as the Windows media flyout: Spotify, browsers, Media Player, VLC...) and

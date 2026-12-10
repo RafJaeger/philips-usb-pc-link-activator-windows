@@ -29,6 +29,7 @@ import math
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
+from i18n import tr
 
 SPEED_OF_SOUND = 343.0  # m/s
 MAX_RADIOS = 10
@@ -48,25 +49,25 @@ class Role:
 
 
 ROLES: tuple[Role, ...] = (
-    Role("FL", "Frente esquerda", "FRENTE E", -30),
-    Role("FR", "Frente direita", "FRENTE D", 30),
-    Role("C", "Centro", "CENTRO", 0),
-    Role("SUB", "Subwoofer", "SUB", None),
-    Role("SL", "Surround esquerdo", "SURR E", -100),
-    Role("SR", "Surround direito", "SURR D", 100),
-    Role("BL", "Surround traseiro esquerdo", "TRAS E", -150),
-    Role("BR", "Surround traseiro direito", "TRAS D", 150),
-    Role("BC", "Surround traseiro central", "TRAS C", 180),
-    Role("FWL", "Frente larga esquerda", "LARGA E", -60),
-    Role("FWR", "Frente larga direita", "LARGA D", 60),
-    Role("TFL", "Altura frontal esquerda", "ALTO F E", -45, True),
-    Role("TFR", "Altura frontal direita", "ALTO F D", 45, True),
-    Role("TRL", "Altura traseira esquerda", "ALTO T E", -135, True),
-    Role("TRR", "Altura traseira direita", "ALTO T D", 135, True),
-    Role("STL", "Estereo esquerdo", "ESTER E", None),
-    Role("STR", "Estereo direito", "ESTER D", None),
-    Role("MONO", "Mono", "MONO", None),
-    Role("OFF", "Desligada", "DESLIG", None),
+    Role("FL", tr("Frente esquerda"), tr("FRENTE E"), -30),
+    Role("FR", tr("Frente direita"), tr("FRENTE D"), 30),
+    Role("C", tr("Centro"), "CENTRO", 0),
+    Role("SUB", tr("Subwoofer"), "SUB", None),
+    Role("SL", tr("Surround esquerdo"), tr("SURR E"), -100),
+    Role("SR", tr("Surround direito"), tr("SURR D"), 100),
+    Role("BL", tr("Surround traseiro esquerdo"), tr("TRAS E"), -150),
+    Role("BR", tr("Surround traseiro direito"), tr("TRAS D"), 150),
+    Role("BC", tr("Surround traseiro central"), tr("TRAS C"), 180),
+    Role("FWL", tr("Frente larga esquerda"), tr("LARGA E"), -60),
+    Role("FWR", tr("Frente larga direita"), tr("LARGA D"), 60),
+    Role("TFL", tr("Altura frontal esquerda"), tr("ALTO F E"), -45, True),
+    Role("TFR", tr("Altura frontal direita"), tr("ALTO F D"), 45, True),
+    Role("TRL", tr("Altura traseira esquerda"), tr("ALTO T E"), -135, True),
+    Role("TRR", tr("Altura traseira direita"), tr("ALTO T D"), 135, True),
+    Role("STL", tr("Estereo esquerdo"), tr("ESTER E"), None),
+    Role("STR", tr("Estereo direito"), tr("ESTER D"), None),
+    Role("MONO", tr("Mono"), "MONO", None),
+    Role("OFF", tr("Desligada"), "DESLIG", None),
 )
 ROLE_BY_KEY = {role.key: role for role in ROLES}
 # Roles with a place around the listener (the "bed" a receiver renders).
@@ -115,10 +116,10 @@ def channel_names(mask: int, count: int) -> list[str]:
 
 
 _JACKS = {
-    ("FL", "FR"): "frente (conector verde)",
-    ("C", "LFE"): "centro e sub (conector laranja)",
-    ("BL", "BR"): "traseira (conector preto)",
-    ("SL", "SR"): "lateral (conector cinza)",
+    ("FL", "FR"): tr("frente (conector verde)"),
+    ("C", "LFE"): tr("centro e sub (conector laranja)"),
+    ("BL", "BR"): tr("traseira (conector preto)"),
+    ("SL", "SR"): tr("lateral (conector cinza)"),
 }
 
 
@@ -132,9 +133,9 @@ def output_jacks(mask: int, count: int) -> list[tuple[int, str]]:
     for offset in range(0, count - 1, 2):
         pair = (names[offset], names[offset + 1])
         if pair == ("SL", "SR") and not has_back:
-            label = "traseira (conector preto)"
+            label = tr("traseira (conector preto)")
         else:
-            label = _JACKS.get(pair, f"canais {offset + 1} e {offset + 2}")
+            label = _JACKS.get(pair, tr("canais {0} e {1}").format(offset + 1, offset + 2))
         jacks.append((offset, label))
     return jacks
 
@@ -148,9 +149,9 @@ def _offset_from(value) -> int | None:
 def describe_source(mask: int, count: int) -> str:
     names = set(channel_names(mask, count))
     if count == 1:
-        return "mono"
+        return tr("mono")
     if count == 2:
-        return "estereo"
+        return tr("estereo")
     full = len([n for n in names if n != "LFE"])
     return f"{full}.{1 if 'LFE' in names else 0}"
 
@@ -197,15 +198,15 @@ class RadioConfig:
 
 DISPLAY_MAX_CHARS = 24
 _PAIR_DISPLAY = {
-    ("FL", "FR"): "FRENTE",
-    ("SL", "SR"): "SURROUND",
-    ("BL", "BR"): "TRASEIRA",
-    ("FWL", "FWR"): "LARGA",
-    ("TFL", "TFR"): "ALTO F",
-    ("TRL", "TRR"): "ALTO T",
-    ("STL", "STR"): "ESTEREO",
+    ("FL", "FR"): tr("FRENTE"),
+    ("SL", "SR"): tr("SURROUND"),
+    ("BL", "BR"): tr("TRASEIRA"),
+    ("FWL", "FWR"): tr("LARGA"),
+    ("TFL", "TFR"): tr("ALTO F"),
+    ("TRL", "TRR"): tr("ALTO T"),
+    ("STL", "STR"): tr("ESTEREO"),
 }
-_SINGLE_DISPLAY = {"SUB": "SUBWOOFER", "C": "CENTRO"}
+_SINGLE_DISPLAY = {"SUB": tr("SUBWOOFER"), "C": tr("CENTRO")}
 
 
 def suggested_display(radio: RadioConfig) -> str:
@@ -223,12 +224,12 @@ def suggested_display(radio: RadioConfig) -> str:
 
 
 MODES = (
-    ("stereo", "Estereo juntos", "Todos tocam a mesma musica."),
-    ("5.1", "5.1", "Frente, surround, centro e sub."),
-    ("7.1", "7.1", "Frente, surround, traseiras, centro e sub."),
-    ("9.1", "9.1 (frente larga)", "O 7.1 com mais duas caixas na frente, abertas."),
-    ("7.1.4", "7.1.4 (alturas)", "O 7.1 com quatro caixas no alto."),
-    ("custom", "Personalizado", "Voce escolhe o que cada caixa faz."),
+    ("stereo", tr("Estereo juntos"), tr("Todos tocam a mesma musica.")),
+    ("5.1", "5.1", tr("Frente, surround, centro e sub.")),
+    ("7.1", "7.1", tr("Frente, surround, traseiras, centro e sub.")),
+    ("9.1", tr("9.1 (frente larga)"), tr("O 7.1 com mais duas caixas na frente, abertas.")),
+    ("7.1.4", tr("7.1.4 (alturas)"), tr("O 7.1 com quatro caixas no alto.")),
+    ("custom", tr("Personalizado"), tr("Voce escolhe o que cada caixa faz.")),
 )
 MODE_LABELS = {key: label for key, label, _ in MODES}
 

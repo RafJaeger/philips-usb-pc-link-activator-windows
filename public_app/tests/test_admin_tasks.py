@@ -59,5 +59,30 @@ class PnpTests(unittest.TestCase):
         self.assertIsInstance(pnp_devices.list_devices("USB", present_only=True), list)
 
 
+class RestoreDriverTests(unittest.TestCase):
+    CONTROL = "USB\\VID_0471&PID_0111&MI_03\\6&D4003C3&0&0003"
+
+    def node(self, service, inf):
+        return pnp_devices.PnpDevice(self.CONTROL, "Controle", "USBDevice", service, inf, True)
+
+    def run_restore(self, after_service, code):
+        nodes = [[self.node("WinUSB", "C:\\Windows\\INF\\oem62.inf")], [self.node(after_service, "input.inf")]]
+        saved = admin_tasks._philips_nodes, admin_tasks.pnputil
+        admin_tasks._philips_nodes = lambda: nodes.pop(0) if len(nodes) > 1 else nodes[0]
+        admin_tasks.pnputil = lambda *args: code if args[0] == "/delete-driver" else 0
+        try:
+            admin_tasks.restore_driver()
+        finally:
+            admin_tasks._philips_nodes, admin_tasks.pnputil = saved
+
+    def test_error_code_after_the_driver_left_is_not_a_failure(self):
+        # pnputil: "Pacote de driver desinstalado" and then an error for the delete step.
+        self.run_restore("HidUsb", 3758096956)
+
+    def test_error_with_winusb_still_there_is_reported(self):
+        with self.assertRaises(RuntimeError):
+            self.run_restore("WinUSB", 3758096956)
+
+
 if __name__ == "__main__":
     unittest.main()

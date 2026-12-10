@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from i18n import tr
+
 import ctypes
 import os
 import sys
@@ -85,13 +87,13 @@ MEDIA_KEYS = {
 # handling as a panel button: (action_id, label, bit, Windows media vk_code).
 # The bit drives the volume/mute special-casing in handle_media_button.
 LEARNABLE_ACTIONS: tuple[tuple[str, str, int, int], ...] = (
-    ("playpause", "Play / Pause", 0, 0xB3),
-    ("next", "Avancar", 2, 0xB0),
-    ("prev", "Voltar", 3, 0xB1),
-    ("stop", "Parar", 1, 0xB2),
-    ("volup", "Volume +", 5, 0xAF),
-    ("voldown", "Volume -", 6, 0xAE),
-    ("mute", "Mudo", 4, 0xAD),
+    ("playpause", tr("Play / Pause"), 0, 0xB3),
+    ("next", tr("Avancar"), 2, 0xB0),
+    ("prev", tr("Voltar"), 3, 0xB1),
+    ("stop", tr("Parar"), 1, 0xB2),
+    ("volup", tr("Volume +"), 5, 0xAF),
+    ("voldown", tr("Volume -"), 6, 0xAE),
+    ("mute", tr("Mudo"), 4, 0xAD),
 )
 
 ACTION_LABELS = {action_id: label for action_id, label, _bit, _vk in LEARNABLE_ACTIONS}
@@ -330,7 +332,7 @@ def get_status() -> DeviceStatus:
     pnp = detect_pnp_profile()
     profile = usb_profile or (pnp.profile if pnp else None)
     if profile is None:
-        return DeviceStatus(False, None, None, False, False, False, None, None, "Nenhum perfil USB PC Link suportado encontrado.")
+        return DeviceStatus(False, None, None, False, False, False, None, None, tr("Nenhum perfil USB PC Link suportado encontrado."))
 
     present = bool(usb_profile) or (bool(pnp.present) if pnp else False)
     service = pnp.service if pnp else _read_usb_interface_service(profile)
@@ -342,18 +344,16 @@ def get_status() -> DeviceStatus:
 
     if not present:
         summary = (
-            f"{profile.display_name}: driver encontrado, mas o Windows nao ve o radio conectado agora. "
-            "Tire e coloque o cabo USB, selecione PC Link novamente, ou desligue/ligue o radio."
+            tr("{0}: driver encontrado, mas o Windows nao ve o radio conectado agora. Tire e coloque o cabo USB, selecione PC Link novamente, ou desligue/ligue o radio.").format(profile.display_name)
         )
     elif not winusb:
-        summary = f"{profile.display_name}: interface de controle precisa de WinUSB. Driver atual: {service or 'nao detectado'}."
+        summary = tr("{0}: interface de controle precisa de WinUSB. Driver atual: {1}.").format(profile.display_name, service or 'nao detectado')
     elif not control_access:
         summary = (
-            f"{profile.display_name}: WinUSB instalado, mas a interface USB nao abriu para controle. "
-            "Reconecte o cabo USB e tente Ativar PC Link."
+            tr("{0}: WinUSB instalado, mas a interface USB nao abriu para controle. Reconecte o cabo USB e tente Ativar PC Link.").format(profile.display_name)
         )
     else:
-        summary = f"{profile.display_name} pronto para ativar USB PC Link."
+        summary = tr("{0} pronto para ativar USB PC Link.").format(profile.display_name)
 
     return DeviceStatus(
         present=present,
@@ -396,16 +396,13 @@ def install_winusb_driver(profile: DeviceProfile | None = None) -> None:
     if not package.exists() or not any(package.glob("*.inf")):
         interface = active_profile.control_hardware_id_suffix
         raise FileNotFoundError(
-            f"Este app ainda nao traz o driver WinUSB para {active_profile.display_name} "
-            f"({active_profile.vid_pid_label}). Instale o WinUSB somente na interface de controle "
-            f"{interface} com o Zadig (Options > List All Devices, escolha a interface {interface}); "
-            "nunca na MI_00 (audio)."
+            tr("Este app ainda nao traz o driver WinUSB para {0} ({1}). Instale o WinUSB somente na interface de controle {2} com o Zadig (Options > List All Devices, escolha a interface {3}); nunca na MI_00 (audio).").format(active_profile.display_name, active_profile.vid_pid_label, interface, interface)
         )
-    _admin("install-driver", [str(package)], "Falha ao instalar o driver WinUSB.")
+    _admin("install-driver", [str(package)], tr("Falha ao instalar o driver WinUSB."))
 
 
 def restore_control_driver(profile: DeviceProfile | None = None) -> None:
-    _admin("restore-driver", None, "Falha ao restaurar o controle HID.")
+    _admin("restore-driver", None, tr("Falha ao restaurar o controle HID."))
 
 
 def _find_device(ctx: usb1.USBContext, profile: DeviceProfile):
@@ -444,7 +441,7 @@ def send_pc_link_enable(
     active_profile = profile or detect_profile() or default_profile()
     family = str(device_family).strip().upper()
     if family not in {"FWM", "MCM"}:
-        raise ValueError("Familia do aparelho invalida; use FWM ou MCM.")
+        raise ValueError(tr("Familia do aparelho invalida; use FWM ou MCM."))
     result, mailbox_installed = _send_pc_link_enable(active_profile, family, safe_mode)
     if pc_link is not None:
         pc_link.on_activation(mailbox_installed=mailbox_installed)
@@ -463,7 +460,7 @@ def _send_pc_link_enable(
         with usb1.USBContext() as ctx:
             found = _find_all_devices(ctx)
             if not found:
-                raise RuntimeError(f"{active_profile.display_name} {active_profile.vid_pid_label} nao encontrado.")
+                raise RuntimeError(tr("{0} {1} nao encontrado.").format(active_profile.display_name, active_profile.vid_pid_label))
             # The selected profile's unit first (it keeps display and buttons).
             found.sort(key=lambda item: item[1].product_id != active_profile.product_id)
             lines: list[str] = []
@@ -475,10 +472,10 @@ def _send_pc_link_enable(
                 except Exception as exc:  # noqa: BLE001
                     if index == 0:
                         raise
-                    errors.append(f"Radio {index + 1}: {exc}")
+                    errors.append(tr("Radio {0}: {1}").format(index + 1, exc))
                     continue
                 if len(found) > 1:
-                    text = f"Radio {index + 1}: " + text
+                    text = tr("Radio {0}: ").format(index + 1) + text
                 lines.append(text)
                 if index == 0:
                     mailbox = installed
@@ -510,8 +507,7 @@ def _activate_device(dev, active_profile: DeviceProfile, family: str, safe_mode:
         if family == "MCM":
             if uses_legacy_transport(active_profile.product_id):
                 raise RuntimeError(
-                    f"O modo MCM (Sound Agent) usa o chip 0471:0111; este aparelho e "
-                    f"{active_profile.vid_pid_label}. Escolha FWM/FWC."
+                    tr("O modo MCM (Sound Agent) usa o chip 0471:0111; este aparelho e {0}. Escolha FWM/FWC.").format(active_profile.vid_pid_label)
                 )
             if not safe_mode:
                 lines.append(
@@ -519,8 +515,8 @@ def _activate_device(dev, active_profile: DeviceProfile, family: str, safe_mode:
                 )
                 return "\n".join(lines), True
             lines.append(
-                "Modo seguro: o radio reiniciou depois da ativacao do Sound Agent, "
-                "entao sera feita so a ativacao simples do PC Link (sem gravar codigo no chip)."
+                tr("Modo seguro: o radio reiniciou depois da ativacao do Sound Agent, "
+                "entao sera feita so a ativacao simples do PC Link (sem gravar codigo no chip).")
             )
 
         for packet in active_profile.pc_link_packets:
@@ -644,7 +640,7 @@ def get_windows_volume(profile: DeviceProfile | None = None) -> tuple[float, boo
 def set_windows_volume(scalar: float, mute: bool | None = None, profile: DeviceProfile | None = None) -> None:
     device = find_philips_render_endpoint(profile)
     if device is None:
-        raise RuntimeError("Endpoint de saida Philips nao encontrado no Windows.")
+        raise RuntimeError(tr("Endpoint de saida Philips nao encontrado no Windows."))
     endpoint = device.EndpointVolume
     scalar = max(0.0, min(1.0, float(scalar)))
     endpoint.SetMasterVolumeLevelScalar(scalar, None)
@@ -655,7 +651,7 @@ def set_windows_volume(scalar: float, mute: bool | None = None, profile: DeviceP
 def adjust_windows_volume(delta: float, profile: DeviceProfile | None = None) -> None:
     state = get_windows_volume(profile)
     if state is None:
-        raise RuntimeError("Endpoint de saida Philips nao encontrado no Windows.")
+        raise RuntimeError(tr("Endpoint de saida Philips nao encontrado no Windows."))
     scalar, muted = state
     set_windows_volume(max(0.0, min(1.0, scalar + delta)), False if muted and delta > 0 else muted, profile)
 
@@ -663,7 +659,7 @@ def adjust_windows_volume(delta: float, profile: DeviceProfile | None = None) ->
 def toggle_windows_mute(profile: DeviceProfile | None = None) -> None:
     state = get_windows_volume(profile)
     if state is None:
-        raise RuntimeError("Endpoint de saida Philips nao encontrado no Windows.")
+        raise RuntimeError(tr("Endpoint de saida Philips nao encontrado no Windows."))
     scalar, muted = state
     set_windows_volume(scalar, not muted, profile)
 
@@ -672,7 +668,7 @@ def _default_endpoint_volume():
     comtypes.CoInitialize()
     device = AudioUtilities.GetSpeakers()
     if device is None:
-        raise RuntimeError("Nenhuma saida de audio padrao no Windows.")
+        raise RuntimeError(tr("Nenhuma saida de audio padrao no Windows."))
     return device.EndpointVolume
 
 
@@ -785,7 +781,7 @@ def refuse_pc_link_mailbox(_handle) -> list[str]:
 def set_default_output(profile: DeviceProfile | None = None) -> None:
     device = find_philips_render_endpoint(profile)
     if device is None:
-        raise RuntimeError("Endpoint de saida Philips nao encontrado no Windows.")
+        raise RuntimeError(tr("Endpoint de saida Philips nao encontrado no Windows."))
     AudioUtilities.SetDefaultDevice(device.id, [ERole.eConsole, ERole.eMultimedia, ERole.eCommunications])
 
 
@@ -945,14 +941,14 @@ def capture_next_report(
     active_profile = profile or detect_profile() or default_profile()
     family = str(device_family).strip().upper()
     if family not in {"FWM", "MCM"}:
-        raise ValueError("Familia do aparelho invalida; use FWM ou MCM.")
+        raise ValueError(tr("Familia do aparelho invalida; use FWM ou MCM."))
     sound_agent_state = SoundAgentState()
     end = time.monotonic() + max(1.0, float(timeout_s))
     with USB_LOCK:
         with usb1.USBContext() as ctx:
             dev = _find_device(ctx, active_profile)
             if dev is None:
-                raise RuntimeError(f"{active_profile.display_name} {active_profile.vid_pid_label} nao encontrado.")
+                raise RuntimeError(tr("{0} {1} nao encontrado.").format(active_profile.display_name, active_profile.vid_pid_label))
             handle = dev.open()
             try:
                 try:
@@ -1043,7 +1039,7 @@ class RadioButtonListener:
     def set_device_family(self, device_family: str) -> None:
         family = str(device_family).strip().upper()
         if family not in {"FWM", "MCM"}:
-            raise ValueError("Familia do aparelho invalida; use FWM ou MCM.")
+            raise ValueError(tr("Familia do aparelho invalida; use FWM ou MCM."))
         if family != self._device_family:
             self._sound_agent_state = SoundAgentState()
         self._device_family = family
@@ -1182,7 +1178,7 @@ class RadioButtonListener:
                 dev = _find_device(ctx, self._profile)
                 if dev is None:
                     ctx.close()
-                    self._on_error("Philips Audio Set nao encontrado para botoes.")
+                    self._on_error(tr("Philips Audio Set nao encontrado para botoes."))
                     return
                 handle = dev.open()
                 self.primary_location = usb_location(dev)
@@ -1207,7 +1203,7 @@ class RadioButtonListener:
                         self._poll_pc_link_events(handle)
                         continue
                     except usb1.USBError as exc:
-                        self._on_error(f"Leitura dos botoes falhou: {exc}")
+                        self._on_error(tr("Leitura dos botoes falhou: {0}").format(exc))
                         break
 
                     self._poll_pc_link_events(handle)
@@ -1244,7 +1240,7 @@ class RadioButtonListener:
                         if data != self._last_raw:
                             self._last_raw = data
                             label = perform_learned_action(action, self._profile)
-                            self._on_event(f"Controle: {label}", data)
+                            self._on_event(tr("Controle: {0}").format(label), data)
                         continue
 
                     # 2) The built-in panel media-bit format.
@@ -1263,7 +1259,7 @@ class RadioButtonListener:
                         if data != self._last_unknown_report or now - self._last_unknown_report_time > 15:
                             self._last_unknown_report = data
                             self._last_unknown_report_time = now
-                            self._on_event("Relatorio HID desconhecido", data)
+                            self._on_event(tr("Relatorio HID desconhecido"), data)
             finally:
                 self._stop.set()  # the other stereos stop with the first one
                 for thread in extras:

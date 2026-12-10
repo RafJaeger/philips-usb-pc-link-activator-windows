@@ -5,6 +5,8 @@ back-lit LCD. No Philips logo or trademark artwork is used.
 
 from __future__ import annotations
 
+from i18n import tr
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
@@ -236,7 +238,7 @@ class HeaderBar(QFrame):
         layout.addSpacing(10)
         layout.addWidget(self.badge)
         self.setLayout(layout)
-        self.set_led("off", "AGUARDANDO")
+        self.set_led("off", tr("AGUARDANDO"))
 
     def set_compact(self, compact: bool) -> None:
         """Short windows: hide the subtitle line."""
@@ -273,7 +275,7 @@ class LcdPanel(QFrame):
         row.setSpacing(16)
         row.addStretch(1)
         for name in self.INDICATORS:
-            label = QLabel(name)
+            label = QLabel(tr(name))
             label.setObjectName("lcdIndicatorOff")
             self._indicators[name] = label
             row.addWidget(label)
@@ -283,7 +285,7 @@ class LcdPanel(QFrame):
         glass_layout.addWidget(self.text)
         glass_layout.addLayout(row)
         glass.setLayout(glass_layout)
-        self.caption = QLabel("VISOR DO RADIO")
+        self.caption = QLabel(tr("VISOR DO RADIO"))
         self.caption.setObjectName("lcdCaption")
         self.caption.setAlignment(Qt.AlignCenter)
         self._glass_layout = glass_layout

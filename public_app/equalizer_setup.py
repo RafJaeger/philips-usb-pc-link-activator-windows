@@ -18,6 +18,8 @@ tick "Philips Audio Set" by hand. ``remove()`` restores the Philips output.
 """
 from __future__ import annotations
 
+from i18n import tr
+
 import ctypes
 import subprocess
 import time
@@ -233,7 +235,7 @@ class FxWriter:
         with winreg.OpenKey(HKLM, path, 0, READ_CONTROL | WRITE_DAC | VIEW) as key:
             dacl = get_sddl(key, DACL_SECURITY_INFORMATION)
             set_sddl(key, with_admin_full_control(dacl), DACL_SECURITY_INFORMATION)
-        print(f"Permissao de escrita obtida em FxProperties da saida {guid} (sera restaurada).")
+        print(tr("Permissao de escrita obtida em FxProperties da saida {0} (sera restaurada).").format(guid))
 
     def restore(self) -> None:
         for guid, sddl in list(self.saved.items()):
@@ -241,9 +243,9 @@ class FxWriter:
                 access = READ_CONTROL | WRITE_DAC | WRITE_OWNER | VIEW
                 with winreg.OpenKey(HKLM, self._path(guid), 0, access) as key:
                     set_sddl(key, sddl, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION)
-                print(f"Dono e permissoes originais de FxProperties restaurados ({guid}).")
+                print(tr("Dono e permissoes originais de FxProperties restaurados ({0}).").format(guid))
             except OSError as exc:
-                print(f"Aviso: nao foi possivel restaurar as permissoes de {guid} ({exc}).")
+                print(tr("Aviso: nao foi possivel restaurar as permissoes de {0} ({1}).").format(guid, exc))
             del self.saved[guid]
 
     def _open(self, guid: str):
@@ -314,9 +316,9 @@ def restart_audio() -> None:
             time.sleep(0.25)
         if not api.StartServiceW(service, 0, None) and ctypes.get_last_error() != 1056:  # already running
             raise ctypes.WinError(ctypes.get_last_error())
-        print("Servico de audio do Windows reiniciado.")
+        print(tr("Servico de audio do Windows reiniciado."))
     except OSError as exc:
-        print(f"Nao foi possivel reiniciar o servico de audio ({exc}). Reinicie o Windows.")
+        print(tr("Nao foi possivel reiniciar o servico de audio ({0}). Reinicie o Windows.").format(exc))
     finally:
         if service:
             api.CloseServiceHandle(service)
@@ -347,11 +349,11 @@ def _close_device_selector() -> None:
 def ensure_installed(installer: Path) -> Path:
     path = _install_path()
     if path is not None:
-        print(f"Equalizer APO ja instalado em {path}.")
+        print(tr("Equalizer APO ja instalado em {0}.").format(path))
         return path
     if not installer.exists():
-        raise FileNotFoundError(f"Instalador do Equalizer APO nao encontrado: {installer}")
-    print("Instalando o Equalizer APO (silencioso)...")
+        raise FileNotFoundError(tr("Instalador do Equalizer APO nao encontrado: {0}").format(installer))
+    print(tr("Instalando o Equalizer APO (silencioso)..."))
     process = subprocess.Popen([str(installer), "/S"])
     deadline = time.monotonic() + 240
     while process.poll() is None and time.monotonic() < deadline:
@@ -359,12 +361,12 @@ def ensure_installed(installer: Path) -> Path:
         _close_device_selector()
         time.sleep(0.3)
     if process.poll() is None:
-        raise RuntimeError("O instalador do Equalizer APO nao terminou a tempo.")
+        raise RuntimeError(tr("O instalador do Equalizer APO nao terminou a tempo."))
     _close_device_selector()
     path = _install_path()
     if path is None:
-        raise RuntimeError("O Equalizer APO nao foi instalado.")
-    print(f"Equalizer APO instalado em {path}.")
+        raise RuntimeError(tr("O Equalizer APO nao foi instalado."))
+    print(tr("Equalizer APO instalado em {0}.").format(path))
     return path
 
 
@@ -379,7 +381,7 @@ def apo_class_ids() -> tuple[str, str]:
         elif "Post-Mix" in class_name:
             post = clsid
     if not pre or not post:
-        raise RuntimeError("Classes do Equalizer APO nao registradas (reinstale).")
+        raise RuntimeError(tr("Classes do Equalizer APO nao registradas (reinstale)."))
     return pre, post
 
 
@@ -401,7 +403,7 @@ def _backup(guid: str) -> dict[str, str]:
     child = rf"{CHILD_BASE}\{guid}"
     fx = rf"{RENDER}\{guid}\FxProperties"
     if key_exists(child) and get(child, BACKUP_MARK) is not None:
-        print(f"Usando o backup ja salvo da saida Philips {guid}.")
+        print(tr("Usando o backup ja salvo da saida Philips {0}.").format(guid))
         return {name: str(get(child, name) or "!VALUE") for name in FX_NAMES}
     original = {}
     for name in FX_NAMES:
@@ -420,7 +422,7 @@ def _backup(guid: str) -> dict[str, str]:
 
 def enable_on(guid: str, pre: str, post: str, writer: FxWriter) -> None:
     if not key_exists(rf"{RENDER}\{guid}\FxProperties"):
-        raise RuntimeError("a saida nao tem FxProperties (efeitos de audio)")
+        raise RuntimeError(tr("a saida nao tem FxProperties (efeitos de audio)"))
     mode, pre_slot, post_slot, clear, modes = _choose_mode(guid)
     original = _backup(guid)
     set_child(guid, "PreMixChild", "" if original[pre_slot].startswith("!") else original[pre_slot])
@@ -437,7 +439,7 @@ def enable_on(guid: str, pre: str, post: str, writer: FxWriter) -> None:
     writer.delete(guid, DISABLE_SYSFX)
     # Written last: it marks the output as "Equalizer APO" for its tools.
     writer.set(guid, FRIENDLY_NAME, "Equalizer APO")
-    print(f"Equalizador ativado na saida Philips {guid} (modo {mode}).")
+    print(tr("Equalizador ativado na saida Philips {0} (modo {1}).").format(guid, mode))
 
 
 def _restore_value(writer: FxWriter, guid: str, name: str, saved) -> None:
@@ -469,11 +471,11 @@ def remove() -> None:
                     _restore_value(writer, guid, name, saved)
             winreg.DeleteKeyEx(HKLM, child, VIEW)
             count += 1
-            print(f"Saida Philips {guid} restaurada.")
+            print(tr("Saida Philips {0} restaurada.").format(guid))
     finally:
         writer.restore()
     if count == 0:
-        print("Nenhuma saida Philips com o equalizador.")
+        print(tr("Nenhuma saida Philips com o equalizador."))
     else:
         restart_audio()
 
@@ -497,7 +499,7 @@ def _write_config(install_path: Path) -> None:
             (folder / "config.txt.antes-philips").write_text(current, encoding="utf-8")
             text = current.rstrip() + f"\n{INCLUDE_LINE}\n"
         config.write_text(text, encoding="utf-8")
-        print("config.txt do Equalizer APO aponta para o equalizador do app.")
+        print(tr("config.txt do Equalizer APO aponta para o equalizador do app."))
     app_file = folder / "philips-pc-link.txt"
     repair_line_endings(app_file)
     if not app_file.exists():
@@ -514,7 +516,7 @@ def repair_line_endings(path: Path) -> bool:
         return False
     fixed = data.replace(b"\r\r\n", b"\r\n")
     path.write_bytes(fixed)
-    print(f"Quebras de linha corrigidas em {path.name}.")
+    print(tr("Quebras de linha corrigidas em {0}.").format(path.name))
     return True
 
 
@@ -523,13 +525,13 @@ def install(installer: Path) -> None:
     pre, post = apo_class_ids()
     endpoints = philips_endpoints()
     if not endpoints:
-        raise RuntimeError("Saida Philips Audio Set nao encontrada no Windows. Conecte o radio.")
+        raise RuntimeError(tr("Saida Philips Audio Set nao encontrada no Windows. Conecte o radio."))
 
     changed = 0
     failed: list[str] = []
     for guid in endpoints:
         if eapo_on_endpoint(guid):
-            print(f"Saida Philips {guid} ja usa o equalizador.")
+            print(tr("Saida Philips {0} ja usa o equalizador.").format(guid))
             continue
         writer = FxWriter()
         try:
@@ -537,28 +539,28 @@ def install(installer: Path) -> None:
             changed += 1
         except OSError as exc:
             failed.append(guid)
-            print(f"Nao foi possivel ativar automaticamente na saida {guid} ({exc}).")
+            print(tr("Nao foi possivel ativar automaticamente na saida {0} ({1}).").format(guid, exc))
         except RuntimeError as exc:
             failed.append(guid)
-            print(f"Nao foi possivel ativar automaticamente na saida {guid} ({exc}).")
+            print(tr("Nao foi possivel ativar automaticamente na saida {0} ({1}).").format(guid, exc))
         finally:
             writer.restore()
 
     if failed:
         selector = install_path / "DeviceSelector.exe"
         if not selector.exists():
-            raise RuntimeError("Device Selector do Equalizer APO nao encontrado.")
-        print('Abrindo o configurador do Equalizer APO: marque "Philips Audio Set" e clique em OK.')
+            raise RuntimeError(tr("Device Selector do Equalizer APO nao encontrado."))
+        print(tr('Abrindo o configurador do Equalizer APO: marque "Philips Audio Set" e clique em OK.'))
         subprocess.run([str(selector)])
         if any(not eapo_on_endpoint(guid) for guid in failed):
             raise RuntimeError(
-                "O equalizador nao foi ativado na saida Philips. Abra o Device Selector do "
-                "Equalizer APO e marque Philips Audio Set."
+                tr("O equalizador nao foi ativado na saida Philips. Abra o Device Selector do "
+                "Equalizer APO e marque Philips Audio Set.")
             )
-        print("Equalizador ativado pelo configurador do Equalizer APO.")
+        print(tr("Equalizador ativado pelo configurador do Equalizer APO."))
         changed += 1
 
     _write_config(install_path)
     if changed:
         restart_audio()
-    print("Equalizador pronto.")
+    print(tr("Equalizador pronto."))

@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 import home_theater as ht
+from i18n import tr
 from theme import ACCENT, LED_OFF, LED_ON, LED_WAIT, MUTED, PANEL, PANEL_EDGE, TEXT
 
 OTHER_SOURCE_KEY = "surround_other_source"
@@ -51,8 +52,8 @@ ROLE_COLORS = {
     "STL": "#2f8be6", "STR": "#2f8be6", "MONO": "#2f8be6", "OFF": "#4a525e",
 }
 # How many stereos each mode really wants (shown on the mode cards).
-MODE_RADIOS = {"stereo": "1 a 10 radios", "5.1": "3 radios", "7.1": "4 radios", "9.1": "5 radios",
-               "7.1.4": "6 radios", "custom": "Do seu jeito"}
+MODE_RADIOS = {"stereo": tr("1 a 10 radios"), "5.1": tr("3 radios"), "7.1": tr("4 radios"), "9.1": tr("5 radios"),
+               "7.1.4": tr("6 radios"), "custom": tr("Do seu jeito")}
 
 LOCAL_STYLE = f"""
 QFrame#modeCard {{ background: {PANEL}; border: 1px solid {PANEL_EDGE}; border-radius: 12px; }}
@@ -106,12 +107,12 @@ def _where(box: ht.BoxConfig) -> str:
     distance = f"{box.distance():.1f}".replace(".", ",")
     angle = box.azimuth()
     if abs(angle) < 4:
-        side = "bem na frente"
+        side = tr("bem na frente")
     elif abs(angle) > 176:
-        side = "bem atras"
+        side = tr("bem atras")
     else:
-        side = f"{abs(angle):.0f} graus a {'esquerda' if angle < 0 else 'direita'}"
-    return f"{distance} m de voce, {side}"
+        side = tr("{0:.0f} graus a {1}").format(abs(angle), 'esquerda' if angle < 0 else 'direita')
+    return tr("{0} m de voce, {1}").format(distance, side)
 
 
 # ======================================================== wheel-safe inputs
@@ -264,7 +265,7 @@ class RoomMap(QWidget):
         path.quadTo(centre.x(), centre.y() - 1, centre.x() + 7, centre.y() + 8)
         painter.drawPath(path)
         painter.setPen(QColor(MUTED))
-        painter.drawText(QRectF(centre.x() - 40, centre.y() + 15, 80, 16), Qt.AlignCenter, "VOCE")
+        painter.drawText(QRectF(centre.x() - 40, centre.y() + 15, 80, 16), Qt.AlignCenter, tr("VOCE"))
 
         # The boxes.
         label_font = QFont(self.font())
@@ -390,8 +391,8 @@ class RadioRow(QFrame):
         self.setObjectName("radioRow")
         self.enabled_box = QCheckBox()
         self.enabled_box.setChecked(radio.enabled)
-        self.enabled_box.setToolTip("Usar este radio")
-        self.name_label = QLabel(f"Radio {index + 1}  ·  {radio.name}")
+        self.enabled_box.setToolTip(tr("Usar este radio"))
+        self.name_label = QLabel(tr("Radio {0}  ·  {1}").format(index + 1, radio.name))
         self.name_label.setObjectName("radioName")
         self.name_label.setToolTip(radio.name)
         # Long names (a PC output plus its connector) are cut, never wrapped:
@@ -400,9 +401,9 @@ class RadioRow(QFrame):
         self.name_label.setMinimumWidth(80)
         self.state_label = QLabel()
         self.state_label.setObjectName("fieldHelp")
-        self.remove_button = QPushButton("Remover")
+        self.remove_button = QPushButton(tr("Remover"))
         self.remove_button.setObjectName("testButton")
-        self.remove_button.setToolTip("Tira este radio da lista")
+        self.remove_button.setToolTip(tr("Tira este radio da lista"))
         self.remove_button.clicked.connect(lambda: self.remove_clicked.emit(self.index))
         self.remove_button.hide()
         top = QHBoxLayout()
@@ -419,17 +420,17 @@ class RadioRow(QFrame):
         for side, box in enumerate(radio.boxes()):
             column = QVBoxLayout()
             column.setSpacing(3)
-            caption = QLabel(f"Caixa {_side_name(side)}")
+            caption = QLabel(tr("Caixa {0}").format(_side_name(side)))
             caption.setObjectName("sideLabel")
             combo = ComboBox()
             for role in ht.ROLES:
                 combo.addItem(role.label, role.key)
             combo.setCurrentIndex(max(0, combo.findData(box.role)))
             combo.currentIndexChanged.connect(lambda _i, s=side: self._on_role(s))
-            test = QPushButton("Testar")
+            test = QPushButton(tr("Testar"))
             test.setObjectName("testButton")
             test.setCheckable(True)
-            test.setToolTip("Toca um chiado so nessa caixa")
+            test.setToolTip(tr("Toca um chiado so nessa caixa"))
             test.toggled.connect(lambda on, s=side: self.test_clicked.emit(self.index * 2 + s, on))
             line = QHBoxLayout()
             line.setSpacing(6)
@@ -441,14 +442,14 @@ class RadioRow(QFrame):
             self.combos.append(combo)
             self.tests.append(test)
 
-        display_caption = QLabel("Visor")
+        display_caption = QLabel(tr("Visor"))
         display_caption.setObjectName("sideLabel")
         self.display_edit = QLineEdit(radio.display)
         self.display_edit.setMaxLength(ht.DISPLAY_MAX_CHARS)
-        self.display_edit.setPlaceholderText("Em branco mostra a musica")
+        self.display_edit.setPlaceholderText(tr("Em branco mostra a musica"))
         self.display_edit.setToolTip(
-            "Texto que aparece na tela deste radio com o Surround Link ligado. "
-            "Se nao couber, ele vai rolando."
+            tr("Texto que aparece na tela deste radio com o Surround Link ligado. "
+            "Se nao couber, ele vai rolando.")
         )
         self.display_edit.textChanged.connect(self._on_display)
         display_line = QHBoxLayout()
@@ -590,12 +591,12 @@ class SurroundLinkPanel(QWidget):
     # ------------------------------------------------------------ building
 
     def _build_power(self) -> QWidget:
-        box, layout = _card("Ligar")
-        self.power_button = QPushButton("Ligar Surround Link")
+        box, layout = _card(tr("Ligar"))
+        self.power_button = QPushButton(tr("Ligar Surround Link"))
         self.power_button.setObjectName("bigButton")
         self.power_button.setMinimumHeight(48)
         self.power_button.clicked.connect(self.toggle)
-        self.state_label = QLabel("Desligado")
+        self.state_label = QLabel(tr("Desligado"))
         self.state_label.setObjectName("bigState")
         self.detail_label = _hint("")
         text = QVBoxLayout()
@@ -607,7 +608,7 @@ class SurroundLinkPanel(QWidget):
         row.addWidget(self.power_button)
         row.addLayout(text, 1)
         layout.addLayout(row)
-        self.autostart_box = QCheckBox("Ligar junto com o app")
+        self.autostart_box = QCheckBox(tr("Ligar junto com o app"))
         self.autostart_box.setChecked(str(self.settings.value(AUTOSTART_KEY, "0")) == "1")
         self.autostart_box.toggled.connect(
             lambda on: self.settings.setValue(AUTOSTART_KEY, "1" if on else "0")
@@ -616,10 +617,10 @@ class SurroundLinkPanel(QWidget):
         return box
 
     def _build_source(self) -> QWidget:
-        box, layout = _card("1. Placa de som virtual")
+        box, layout = _card(tr("1. Placa de som virtual"))
         layout.addWidget(_hint(
-            "O som do PC vai para uma placa de som virtual, o VB-CABLE, e dela o app manda "
-            "cada canal para o radio certo."
+            tr("O som do PC vai para uma placa de som virtual, o VB-CABLE, e dela o app manda "
+            "cada canal para o radio certo.")
         ))
         self.cable_title = QLabel()
         self.cable_title.setObjectName("bigState")
@@ -627,10 +628,10 @@ class SurroundLinkPanel(QWidget):
         self.cable_button = QPushButton()
         self.cable_button.setObjectName("secondaryButton")
         self.cable_button.clicked.connect(self._on_cable_button)
-        self.sound_button = QPushButton("Abrir configuracao de som")
+        self.sound_button = QPushButton(tr("Abrir configuracao de som"))
         self.sound_button.setObjectName("secondaryButton")
         self.sound_button.clicked.connect(self._open_sound_settings)
-        rescan = QPushButton("Procurar de novo")
+        rescan = QPushButton(tr("Procurar de novo"))
         rescan.setObjectName("secondaryButton")
         rescan.clicked.connect(self.refresh_devices)
         buttons = QHBoxLayout()
@@ -643,7 +644,7 @@ class SurroundLinkPanel(QWidget):
         layout.addWidget(self.cable_state)
         layout.addLayout(buttons)
 
-        self.other_source_box = QCheckBox("Usar outra fonte de som")
+        self.other_source_box = QCheckBox(tr("Usar outra fonte de som"))
         self.other_source_box.setChecked(str(self.settings.value(OTHER_SOURCE_KEY, "0")) == "1")
         self.other_source_box.toggled.connect(self._on_other_source)
         self.source_combo = ComboBox()
@@ -655,13 +656,13 @@ class SurroundLinkPanel(QWidget):
         layout.addWidget(self.source_combo)
         layout.addWidget(self.source_state)
         layout.addWidget(_hint(
-            "O VB-CABLE e da VB-Audio (www.vb-cable.com). E donationware: e de graca, "
-            "e quem quiser pode doar para eles."
+            tr("O VB-CABLE e da VB-Audio (www.vb-cable.com). E donationware: e de graca, "
+            "e quem quiser pode doar para eles.")
         ))
         return box
 
     def _build_modes(self) -> QWidget:
-        box, layout = _card("2. Modo")
+        box, layout = _card(tr("2. Modo"))
         grid = QGridLayout()
         grid.setSpacing(10)
         self.mode_cards: dict[str, ModeCard] = {}
@@ -676,34 +677,34 @@ class SurroundLinkPanel(QWidget):
         return box
 
     def _build_radios(self) -> QWidget:
-        box, layout = _card("3. Radios")
+        box, layout = _card(tr("3. Radios"))
         layout.addWidget(_hint(
-            "Cada radio tem duas caixas. Escolha o que cada uma faz. Se mudar alguma, "
+            tr("Cada radio tem duas caixas. Escolha o que cada uma faz. Se mudar alguma, "
             "o modo passa para Personalizado. No campo Visor vai o que aparece na tela "
-            "do radio, tipo L R ou SUBWOOFER."
+            "do radio, tipo L R ou SUBWOOFER.")
         ))
         self.radio_list = QVBoxLayout()
         self.radio_list.setSpacing(8)
         layout.addLayout(self.radio_list)
         self.no_radio_label = _hint(
-            "Nenhum radio encontrado. Ligue os radios no USB, coloque em PC LINK "
-            "e clique em Procurar de novo."
+            tr("Nenhum radio encontrado. Ligue os radios no USB, coloque em PC LINK "
+            "e clique em Procurar de novo.")
         )
         layout.addWidget(self.no_radio_label)
-        self.fill_display_button = QPushButton("Escrever a funcao no visor de cada um")
+        self.fill_display_button = QPushButton(tr("Escrever a funcao no visor de cada um"))
         self.fill_display_button.setObjectName("secondaryButton")
         self.fill_display_button.setToolTip(
-            "Escreve no Visor de cada radio o que ele esta tocando, tipo FRENTE ou SUBWOOFER"
+            tr("Escreve no Visor de cada radio o que ele esta tocando, tipo FRENTE ou SUBWOOFER")
         )
         self.fill_display_button.clicked.connect(self._fill_displays)
         fill_line = QHBoxLayout()
         fill_line.addWidget(self.fill_display_button)
         fill_line.addStretch(1)
         layout.addLayout(fill_line)
-        self.add_other_button = QPushButton("Adicionar radio nao Philips")
+        self.add_other_button = QPushButton(tr("Adicionar radio nao Philips"))
         self.add_other_button.setObjectName("secondaryButton")
         self.add_other_button.setToolTip(
-            "Som ligado no P2 do PC, no teclado ou numa placa de som USB"
+            tr("Som ligado no P2 do PC, no teclado ou numa placa de som USB")
         )
         self.add_other_button.clicked.connect(self._show_other_outputs)
         other_line = QHBoxLayout()
@@ -711,17 +712,17 @@ class SurroundLinkPanel(QWidget):
         other_line.addStretch(1)
         layout.addLayout(other_line)
         layout.addWidget(_hint(
-            "Serve para som ligado no P2 da frente ou de tras do PC, no teclado ou numa placa USB. "
+            tr("Serve para som ligado no P2 da frente ou de tras do PC, no teclado ou numa placa USB. "
             "Se a saida estiver em 5.1 ou 7.1, cada conector vira um radio. "
-            "Bluetooth fica atrasado e nao da certo."
+            "Bluetooth fica atrasado e nao da certo.")
         ))
         return box
 
     def _build_room(self) -> QWidget:
-        box, layout = _card("4. Posicao das caixas")
+        box, layout = _card(tr("4. Posicao das caixas"))
         layout.addWidget(_hint(
-            "Arraste as caixas para onde elas estao na sala. Voce fica no meio e a TV em cima. "
-            "Com isso o app acerta o atraso e o volume de cada uma."
+            tr("Arraste as caixas para onde elas estao na sala. Voce fica no meio e a TV em cima. "
+            "Com isso o app acerta o atraso e o volume de cada uma.")
         ))
         self.room = RoomMap()
         self.room.selected.connect(self._select_box)
@@ -730,11 +731,11 @@ class SurroundLinkPanel(QWidget):
 
         editor = QVBoxLayout()
         editor.setSpacing(8)
-        self.box_title = QLabel("Nenhuma caixa")
+        self.box_title = QLabel(tr("Nenhuma caixa"))
         self.box_title.setObjectName("fieldLabel")
         self.box_title.setWordWrap(True)
         self.box_where = _hint("")
-        trim_label = QLabel("Volume da caixa")
+        trim_label = QLabel(tr("Volume da caixa"))
         trim_label.setObjectName("fieldLabel")
         self.trim_slider = Slider(Qt.Horizontal)
         self.trim_slider.setRange(-40, 20)  # 0.5 dB steps: -20..+10 dB
@@ -744,15 +745,15 @@ class SurroundLinkPanel(QWidget):
         trim_row = QHBoxLayout()
         trim_row.addWidget(self.trim_slider, 1)
         trim_row.addWidget(self.trim_value)
-        self.mute_box = QCheckBox("Mudo")
-        self.invert_box = QCheckBox("Inverter fase")
-        self.invert_box.setToolTip("Experimente se o grave ficar fraco com essa caixa tocando junto das outras")
-        self.box_test = QPushButton("Testar essa caixa")
+        self.mute_box = QCheckBox(tr("Mudo"))
+        self.invert_box = QCheckBox(tr("Inverter fase"))
+        self.invert_box.setToolTip(tr("Experimente se o grave ficar fraco com essa caixa tocando junto das outras"))
+        self.box_test = QPushButton(tr("Testar essa caixa"))
         self.box_test.setObjectName("testButton")
         self.box_test.setCheckable(True)
-        suggest = QPushButton("Escolher pela posicao")
+        suggest = QPushButton(tr("Escolher pela posicao"))
         suggest.setObjectName("secondaryButton")
-        suggest.setToolTip("Escolhe o que cada caixa faz pelo lugar dela no mapa")
+        suggest.setToolTip(tr("Escolhe o que cada caixa faz pelo lugar dela no mapa"))
         suggest.clicked.connect(self._suggest_roles)
         editor.addWidget(self.box_title)
         editor.addWidget(self.box_where)
@@ -781,9 +782,9 @@ class SurroundLinkPanel(QWidget):
         return box
 
     def _build_bass(self) -> QWidget:
-        box, layout = _card("5. Graves e ajustes")
-        self.bass_box = QCheckBox("Mandar os graves para o subwoofer")
-        self.full_range_box = QCheckBox("Grave em todas as caixas")
+        box, layout = _card(tr("5. Graves e ajustes"))
+        self.bass_box = QCheckBox(tr("Mandar os graves para o subwoofer"))
+        self.full_range_box = QCheckBox(tr("Grave em todas as caixas"))
         self.crossover_spin = SpinBox()
         self.crossover_spin.setRange(40, 250)
         self.crossover_spin.setSingleStep(10)
@@ -793,33 +794,33 @@ class SurroundLinkPanel(QWidget):
         self.lfe_spin.setSingleStep(1.0)
         self.lfe_spin.setDecimals(1)
         self.lfe_spin.setSuffix(" dB")
-        self.upmix_box = QCheckBox("Espalhar o som estereo pelas caixas")
-        self.distance_box = QCheckBox("Acertar atraso e volume pela distancia")
+        self.upmix_box = QCheckBox(tr("Espalhar o som estereo pelas caixas"))
+        self.distance_box = QCheckBox(tr("Acertar atraso e volume pela distancia"))
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(6)
-        a = QLabel("Corte do subwoofer")
+        a = QLabel(tr("Corte do subwoofer"))
         a.setObjectName("fieldLabel")
-        b = QLabel("Volume do LFE")
+        b = QLabel(tr("Volume do LFE"))
         b.setObjectName("fieldLabel")
         grid.addWidget(a, 0, 0)
         grid.addWidget(b, 0, 1)
         grid.addWidget(self.crossover_spin, 1, 0)
         grid.addWidget(self.lfe_spin, 1, 1)
-        grid.addWidget(_hint("O sub toca ate essa frequencia. 120 Hz e o padrao."), 2, 0)
-        grid.addWidget(_hint("O canal das explosoes nos filmes. 0 dB e o normal."), 2, 1)
+        grid.addWidget(_hint(tr("O sub toca ate essa frequencia. 120 Hz e o padrao.")), 2, 0)
+        grid.addWidget(_hint(tr("O canal das explosoes nos filmes. 0 dB e o normal.")), 2, 1)
         layout.addWidget(self.bass_box)
         layout.addLayout(grid)
         layout.addWidget(self.full_range_box)
         layout.addWidget(_hint(
-            "Ligado, as caixas tocam o grave delas e o sub reforca. "
-            "Desligado, o grave abaixo do corte fica so no sub."
+            tr("Ligado, as caixas tocam o grave delas e o sub reforca. "
+            "Desligado, o grave abaixo do corte fica so no sub.")
         ))
         layout.addWidget(self.upmix_box)
         layout.addWidget(_hint(
-            "Musica e video em estereo tocam tambem no centro e no surround. "
-            "Desligado, ficam so na frente."
+            tr("Musica e video em estereo tocam tambem no centro e no surround. "
+            "Desligado, ficam so na frente.")
         ))
         layout.addWidget(self.distance_box)
 
@@ -844,7 +845,7 @@ class SurroundLinkPanel(QWidget):
             self._outputs = wasapi.list_outputs()
         except Exception as exc:  # noqa: BLE001
             self._outputs = []
-            self.message.emit(f"Surround Link: nao consegui ler as saidas de som ({exc}).")
+            self.message.emit(tr("Surround Link: nao consegui ler as saidas de som ({0}).").format(exc))
         self._fill_sources()
         self._merge_radios()
         self._rebuild_rows()
@@ -907,20 +908,20 @@ class SurroundLinkPanel(QWidget):
         self._sync_cable_card()
         endpoint = self._source_endpoint()
         if endpoint is None:
-            self.source_state.setText("Escolha de onde vem o som." if self._listed else "")
+            self.source_state.setText(tr("Escolha de onde vem o som.") if self._listed else "")
             return
         layout = ht.describe_source(endpoint.channel_mask, endpoint.channels)
-        parts = [f"Recebendo em <b>{layout}</b>, {endpoint.rate} Hz."]
+        parts = [tr("Recebendo em <b>{0}</b>, {1} Hz.").format(layout, endpoint.rate)]
         if not endpoint.is_virtual_cable:
-            parts.append("O som tambem continua tocando nessa saida.")
+            parts.append(tr("O som tambem continua tocando nessa saida."))
         self.source_state.setText(" ".join(parts))
 
     def _sync_cable_card(self) -> None:
         cable = self._cable()
         self.sound_button.hide()
         if self._installing:
-            self.cable_title.setText("Instalando o VB-CABLE...")
-            self.cable_button.setText("Instalando...")
+            self.cable_title.setText(tr("Instalando o VB-CABLE..."))
+            self.cable_button.setText(tr("Instalando..."))
             self.cable_button.setEnabled(False)
             self.cable_button.show()
             return
@@ -931,33 +932,33 @@ class SurroundLinkPanel(QWidget):
                 self.cable_state.setText("")
                 self.cable_button.hide()
                 return
-            self.cable_title.setText("Falta instalar o VB-CABLE")
+            self.cable_title.setText(tr("Falta instalar o VB-CABLE"))
             self.cable_state.setText(
-                "O app baixa do site da VB-Audio e instala. O Windows vai pedir sua "
-                "permissao. Se depois ele nao aparecer aqui, reinicie o PC."
+                tr("O app baixa do site da VB-Audio e instala. O Windows vai pedir sua "
+                "permissao. Se depois ele nao aparecer aqui, reinicie o PC.")
             )
-            self.cable_button.setText("Instalar VB-CABLE")
+            self.cable_button.setText(tr("Instalar VB-CABLE"))
             self.cable_button.show()
             return
         # The cable is only the way in. In 7.1 it carries stereo, 5.1 and 7.1;
         # how the stereos play is the mode in step 2.
         if cable.channels >= 8 or not self._surround_failed:
-            self.cable_title.setText("VB-CABLE pronto")
+            self.cable_title.setText(tr("VB-CABLE pronto"))
             self.cable_state.setText(
-                "Ele recebe o som do PC, seja estereo, 5.1 ou 7.1. Como os radios tocam "
-                "e voce que escolhe no passo 2."
+                tr("Ele recebe o som do PC, seja estereo, 5.1 ou 7.1. Como os radios tocam "
+                "e voce que escolhe no passo 2.")
             )
             self.cable_button.hide()
             return
         layout = ht.describe_source(cable.channel_mask, cable.channels)
-        self.cable_title.setText(f"VB-CABLE em {layout}")
+        self.cable_title.setText(tr("VB-CABLE em {0}").format(layout))
         self.cable_state.setText(
-            "Musica funciona assim, mas filme e jogo chegam sem surround. Nao consegui ajustar "
+            tr("Musica funciona assim, mas filme e jogo chegam sem surround. Nao consegui ajustar "
             "sozinho: abra a configuracao de som, clique em CABLE Input, depois em Configurar, "
-            "e escolha 7.1 Surround."
+            "e escolha 7.1 Surround.")
         )
         self.sound_button.show()
-        self.cable_button.setText("Tentar de novo")
+        self.cable_button.setText(tr("Tentar de novo"))
         self.cable_button.show()
 
     def _on_cable_button(self) -> None:
@@ -986,7 +987,7 @@ class SurroundLinkPanel(QWidget):
         try:
             wasapi.set_surround_7_1(endpoint_id)
         except Exception as exc:  # noqa: BLE001
-            self.message.emit(f"Surround Link: nao consegui deixar o VB-CABLE em 7.1 ({exc}).")
+            self.message.emit(tr("Surround Link: nao consegui deixar o VB-CABLE em 7.1 ({0}).").format(exc))
         for attempt in range(4):  # Windows may take a moment to show the new format
             if attempt:
                 time.sleep(0.15)
@@ -996,7 +997,7 @@ class SurroundLinkPanel(QWidget):
                 break
         self._surround_failed = cable is None or cable.channels < 8
         if not self._surround_failed:
-            self.message.emit("Surround Link: VB-CABLE em 7.1.")
+            self.message.emit(tr("Surround Link: VB-CABLE em 7.1."))
         self._sync_cable_card()
 
     def _install_cable(self) -> None:
@@ -1007,7 +1008,7 @@ class SurroundLinkPanel(QWidget):
 
         self._installing = True
         self._sync_cable_card()
-        self.cable_state.setText("Baixando do site da VB-Audio...")
+        self.cable_state.setText(tr("Baixando do site da VB-Audio..."))
 
         def present() -> bool:
             try:
@@ -1030,7 +1031,7 @@ class SurroundLinkPanel(QWidget):
 
     def _on_install_done(self, ok: bool, text: str) -> None:
         self._installing = False
-        self.message.emit(f"Surround Link: {text}")
+        self.message.emit(tr("Surround Link: {0}").format(text))
         self.refresh_devices()
         cable = self._cable()
         if cable is not None and cable.channels < 8:
@@ -1154,19 +1155,19 @@ class SurroundLinkPanel(QWidget):
         for text, endpoint, offset, name in choices:
             action = menu.addAction(text)
             if (endpoint.id, offset) in taken:
-                action.setText(text + "  (ja adicionado)")
+                action.setText(text + tr("  (ja adicionado)"))
                 action.setEnabled(False)
             else:
                 action.triggered.connect(
                     lambda _checked=False, e=endpoint, o=offset, n=name: self.add_other_output(e.id, n, o)
                 )
         if not choices:
-            menu.addAction("Nao achei outra saida de som ligada").setEnabled(False)
+            menu.addAction(tr("Nao achei outra saida de som ligada")).setEnabled(False)
         menu.exec(self.add_other_button.mapToGlobal(self.add_other_button.rect().bottomLeft()))
 
     def add_other_output(self, endpoint_id: str, name: str, offset: int | None) -> None:
         if len(self.config.radios) >= ht.MAX_RADIOS:
-            self.message.emit(f"Surround Link: cabem no maximo {ht.MAX_RADIOS} radios.")
+            self.message.emit(tr("Surround Link: cabem no maximo {0} radios.").format(ht.MAX_RADIOS))
             return
         if any(r.key == (endpoint_id, offset) for r in self.config.radios):
             return
@@ -1179,7 +1180,7 @@ class SurroundLinkPanel(QWidget):
         self.room.set_config(self.config)
         self._select_box(2 * (len(self.config.radios) - 1))
         self._changed()
-        self.message.emit(f"Surround Link: {name} adicionado.")
+        self.message.emit(tr("Surround Link: {0} adicionado.").format(name))
 
     def _remove_radio(self, index: int) -> None:
         if not 0 <= index < len(self.config.radios):
@@ -1193,7 +1194,7 @@ class SurroundLinkPanel(QWidget):
         self.room.set_config(self.config)
         self._select_box(self._first_visible_box())
         self._changed()
-        self.message.emit(f"Surround Link: {name} removido da lista.")
+        self.message.emit(tr("Surround Link: {0} removido da lista.").format(name))
 
     def _on_mode(self, mode: str) -> None:
         ht.apply_mode(self.config, mode)
@@ -1211,19 +1212,18 @@ class SurroundLinkPanel(QWidget):
         count = len([r for r in self.config.radios if r.enabled])
         need = len(ht.PRESETS.get(self.config.mode, ()))
         if not self.config.radios:
-            text = "Conecte os radios no USB para comecar."
+            text = tr("Conecte os radios no USB para comecar.")
         elif count == 0:
-            text = "Marque pelo menos um radio na lista."
+            text = tr("Marque pelo menos um radio na lista.")
         elif need and count < need:
-            text = (f"Esse modo usa {need} radios e voce tem {count}. "
-                    "O som das caixas que faltam vai para as outras.")
+            text = (tr("Esse modo usa {0} radios e voce tem {1}. O som das caixas que faltam vai para as outras.").format(need, count))
         elif need and count == need + 1:
-            text = "O radio que sobrou virou subwoofer."
+            text = tr("O radio que sobrou virou subwoofer.")
         elif need and count > need + 1:
-            text = ("Um radio que sobrou virou subwoofer e o resto ficou desligado. "
-                    "No Personalizado voce escolhe o que eles fazem.")
+            text = (tr("Um radio que sobrou virou subwoofer e o resto ficou desligado. "
+                    "No Personalizado voce escolhe o que eles fazem."))
         elif self.config.mode == "custom":
-            text = "Escolha o que cada caixa faz na lista de radios."
+            text = tr("Escolha o que cada caixa faz na lista de radios.")
         else:
             text = ""
         self.mode_hint.setText(text)
@@ -1271,15 +1271,15 @@ class SurroundLinkPanel(QWidget):
             widget.setEnabled(box is not None)
         self._loading = True
         if box is None:
-            self.box_title.setText("Nenhuma caixa")
-            self.box_where.setText("Clique numa caixa do mapa.")
+            self.box_title.setText(tr("Nenhuma caixa"))
+            self.box_where.setText(tr("Clique numa caixa do mapa."))
             self.trim_slider.setValue(0)
             self.trim_value.setText(self._db(0))
             self.mute_box.setChecked(False)
             self.invert_box.setChecked(False)
         else:
             self.box_title.setText(
-                f"{ht.ROLE_BY_KEY[box.role].label}\nRadio {index // 2 + 1}, caixa {_side_name(index % 2)}"
+                tr("{0}\nRadio {1}, caixa {2}").format(ht.ROLE_BY_KEY[box.role].label, index // 2 + 1, _side_name(index % 2))
             )
             self.box_where.setText(self._where_text(index))
             self.trim_slider.setValue(int(round(box.trim_db * 2)))
@@ -1295,7 +1295,7 @@ class SurroundLinkPanel(QWidget):
             return ""
         if box.role == "SUB":
             # A sub can go anywhere; only its distance matters.
-            return f"{f'{box.distance():.1f}'.replace('.', ',')} m de voce"
+            return tr("{0} m de voce").format(f'{box.distance():.1f}'.replace('.', ','))
         return _where(box)
 
     def _on_box_moving(self, index: int) -> None:
@@ -1387,7 +1387,7 @@ class SurroundLinkPanel(QWidget):
             # The classic dialog, where "Configurar" picks 5.1 / 7.1.
             subprocess.Popen(["control", "mmsys.cpl,,0"], creationflags=0x08000000)
         except OSError as exc:
-            self.message.emit(f"Nao consegui abrir a configuracao de som: {exc}")
+            self.message.emit(tr("Nao consegui abrir a configuracao de som: {0}").format(exc))
 
     # ------------------------------------------------------------ saving
 
@@ -1440,12 +1440,12 @@ class SurroundLinkPanel(QWidget):
         if self.active:
             return
         if not self.config.source_id:
-            self.state_label.setText("Falta a placa de som virtual")
-            self.detail_label.setText("Instale o VB-CABLE no passo 1, logo abaixo.")
+            self.state_label.setText(tr("Falta a placa de som virtual"))
+            self.detail_label.setText(tr("Instale o VB-CABLE no passo 1, logo abaixo."))
             return
         if not self._can_start():
-            self.state_label.setText("Nenhum radio para tocar")
-            self.detail_label.setText("Marque pelo menos um radio e escolha o que as caixas fazem.")
+            self.state_label.setText(tr("Nenhum radio para tocar"))
+            self.detail_label.setText(tr("Marque pelo menos um radio e escolha o que as caixas fazem."))
             return
         from home_theater_engine import HomeTheaterEngine
 
@@ -1466,7 +1466,7 @@ class SurroundLinkPanel(QWidget):
         self._status_timer.start()
         self._set_active(True)
         self._sync_power()
-        self.state_label.setText("Ligando...")
+        self.state_label.setText(tr("Ligando..."))
         self.detail_label.setText("")
 
     def _switch_default_output(self, wasapi) -> None:
@@ -1476,11 +1476,11 @@ class SurroundLinkPanel(QWidget):
         try:
             wasapi.set_default_output(self.config.source_id)
         except Exception as exc:  # noqa: BLE001
-            self.message.emit(f"Surround Link: nao consegui trocar a saida de som do Windows ({exc}).")
+            self.message.emit(tr("Surround Link: nao consegui trocar a saida de som do Windows ({0}).").format(exc))
             return
         self.settings.setValue(PREVIOUS_DEFAULT_KEY, current)
         self.settings.setValue(OUR_DEFAULT_KEY, self.config.source_id)
-        self.message.emit("Surround Link: a saida de som do Windows agora e a placa virtual.")
+        self.message.emit(tr("Surround Link: a saida de som do Windows agora e a placa virtual."))
 
     def _unmute_radios(self, wasapi) -> None:
         """A stereo muted in Windows would stay silent in the home theater."""
@@ -1490,7 +1490,7 @@ class SurroundLinkPanel(QWidget):
             try:
                 if wasapi.is_muted(radio.endpoint_id):
                     wasapi.set_muted(radio.endpoint_id, False)
-                    self.message.emit(f"Surround Link: {radio.name} estava mudo no Windows, tirei o mudo.")
+                    self.message.emit(tr("Surround Link: {0} estava mudo no Windows, tirei o mudo.").format(radio.name))
             except Exception:  # noqa: BLE001 - not plugged in right now
                 pass
 
@@ -1505,7 +1505,7 @@ class SurroundLinkPanel(QWidget):
         self._sync_power()
         self._update_row_states()
         if was_on:
-            self.message.emit("Surround Link desligado.")
+            self.message.emit(tr("Surround Link desligado."))
 
     def shutdown(self) -> None:
         """App is quitting: stop the audio and give Windows its output back."""
@@ -1546,12 +1546,12 @@ class SurroundLinkPanel(QWidget):
 
     def _sync_power(self) -> None:
         on = self.active
-        self.power_button.setText("Desligar Surround Link" if on else "Ligar Surround Link")
+        self.power_button.setText(tr("Desligar Surround Link") if on else tr("Ligar Surround Link"))
         if not on:
-            self.state_label.setText("Desligado")
+            self.state_label.setText(tr("Desligado"))
             count = len([r for r in self.config.radios if r.enabled])
             mode = ht.MODE_LABELS.get(self.config.mode, "")
-            self.detail_label.setText(f"{mode}, {count} {'radio' if count == 1 else 'radios'}.")
+            self.detail_label.setText(f"{mode}, {count} {tr('radio') if count == 1 else tr('radios')}.")
         self._sync_testable()
 
     def _sync_testable(self) -> None:
@@ -1560,7 +1560,7 @@ class SurroundLinkPanel(QWidget):
             row.set_testable(on)
         box = self._box(self.room.selected_box)
         self.box_test.setEnabled(on and box is not None and box.role != "OFF")
-        self.box_test.setToolTip("" if on else "Ligue o Surround Link para testar")
+        self.box_test.setToolTip("" if on else tr("Ligue o Surround Link para testar"))
         if not on:
             self.box_test.blockSignals(True)
             self.box_test.setChecked(False)
@@ -1604,28 +1604,27 @@ class SurroundLinkPanel(QWidget):
             self._set_active(False)
             self._sync_power()
             if status.error:
-                self.state_label.setText("Parou")
+                self.state_label.setText(tr("Parou"))
                 self.detail_label.setText(status.error)
             self._update_row_states()
             return
         if not status.playing:
-            self.state_label.setText(status.error or "Ligando...")
-            self.detail_label.setText("Quando ela voltar, o som volta sozinho." if status.error else "")
+            self.state_label.setText(status.error or tr("Ligando..."))
+            self.detail_label.setText(tr("Quando ela voltar, o som volta sozinho.") if status.error else "")
             self._update_row_states()
             return
         if self._windows_output_moved():
-            self.state_label.setText("O Windows esta tocando em outra saida")
+            self.state_label.setText(tr("O Windows esta tocando em outra saida"))
             self.detail_label.setText(
-                "Volte a saida de som do Windows para a placa virtual, ou desligue e ligue o Surround Link."
+                tr("Volte a saida de som do Windows para a placa virtual, ou desligue e ligue o Surround Link.")
             )
             self._update_row_states(status)
             return
         playing = len([r for r in status.radios if r.connected])
         wanted = len([r for r in self.config.radios if r.enabled])
-        self.state_label.setText(f"Tocando em {status.source_layout}")
+        self.state_label.setText(tr("Tocando em {0}").format(status.source_layout))
         self.detail_label.setText(
-            f"{playing} de {wanted} {'radio' if wanted == 1 else 'radios'} tocando, "
-            f"atraso de {status.latency_ms:.0f} ms. O volume continua no Windows."
+            tr("{0} de {1} {2} tocando, atraso de {3:.0f} ms. O volume continua no Windows.").format(playing, wanted, tr('radio') if wanted == 1 else tr('radios'), status.latency_ms)
         )
         self._update_row_states(status)
 
@@ -1650,18 +1649,18 @@ class SurroundLinkPanel(QWidget):
             if status is not None and row.index < len(status.radios) and radio.enabled:
                 here = here or status.radios[row.index].connected
             if not radio.enabled:
-                row.set_state("nao usado", LED_OFF, here)
+                row.set_state(tr("nao usado"), LED_OFF, here)
             elif status is not None and row.index < len(status.radios):
                 if status.radios[row.index].connected:
-                    row.set_state("tocando", LED_ON, True)
-                elif "5.1 ou 7.1" in status.radios[row.index].error:
-                    row.set_state("configure 5.1 ou 7.1 no Windows", LED_WAIT, here)
+                    row.set_state(tr("tocando"), LED_ON, True)
+                elif "5.1" in status.radios[row.index].error and "7.1" in status.radios[row.index].error:
+                    row.set_state(tr("configure 5.1 ou 7.1 no Windows"), LED_WAIT, here)
                 else:
-                    row.set_state("conectando...", LED_WAIT, here)
+                    row.set_state(tr("conectando..."), LED_WAIT, here)
             elif not here:
-                row.set_state("desconectado", LED_OFF, False)
+                row.set_state(tr("desconectado"), LED_OFF, False)
             else:
-                row.set_state("pronto", MUTED, True)
+                row.set_state(tr("pronto"), MUTED, True)
 
 
 def _is_philips_name(name: str) -> bool:

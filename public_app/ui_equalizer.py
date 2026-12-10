@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from i18n import tr
+
 import json
 from collections.abc import Callable
 
@@ -60,10 +62,10 @@ class EqualizerPanel(QWidget):
         self._write_timer.timeout.connect(self.apply_equalizer)
 
         # ---- Equalizer APO status ----
-        self.status_label = QLabel("Verificando o equalizador...")
+        self.status_label = QLabel(tr("Verificando o equalizador..."))
         self.status_label.setObjectName("eqStatus")
-        self.install_button = QPushButton("Ativar equalizador")
-        self.remove_button = QPushButton("Remover da saida Philips")
+        self.install_button = QPushButton(tr("Ativar equalizador"))
+        self.remove_button = QPushButton(tr("Remover da saida Philips"))
         self.remove_button.setObjectName("secondaryButton")
         self.install_button.clicked.connect(self.install_requested.emit)
         self.remove_button.clicked.connect(self._confirm_remove)
@@ -77,19 +79,19 @@ class EqualizerPanel(QWidget):
         header.addLayout(header_buttons)
 
         # ---- Sound Agent equalizer ----
-        self.enabled_checkbox = QCheckBox("Equalizador ligado")
+        self.enabled_checkbox = QCheckBox(tr("Equalizador ligado"))
         self.enabled_checkbox.setChecked(self.eq.enabled)
         self.preset_combo = QComboBox()
         self.preset_combo.setMinimumWidth(150)
-        self.save_button = QPushButton("Salvar")
-        self.delete_button = QPushButton("Apagar")
-        self.reset_button = QPushButton("Reset")
+        self.save_button = QPushButton(tr("Salvar"))
+        self.delete_button = QPushButton(tr("Apagar"))
+        self.reset_button = QPushButton(tr("Reset"))
         for button in (self.save_button, self.delete_button, self.reset_button):
             button.setObjectName("secondaryButton")
         presets_top = QHBoxLayout()
         presets_top.addWidget(self.enabled_checkbox)
         presets_top.addSpacing(16)
-        presets_top.addWidget(QLabel("Predefinicao:"))
+        presets_top.addWidget(QLabel(tr("Predefinicao:")))
         presets_top.addWidget(self.preset_combo, 1)
         presets_buttons = QHBoxLayout()
         presets_buttons.addWidget(self.save_button)
@@ -133,7 +135,7 @@ class EqualizerPanel(QWidget):
         bands_row.addLayout(bands, 1)
 
         self.vbass_checkbox = QCheckBox("VBass")
-        self.vbass_checkbox.setToolTip("Reforco de graves do Sound Agent")
+        self.vbass_checkbox.setToolTip(tr("Reforco de graves do Sound Agent"))
         self.vbass_slider = QSlider(Qt.Horizontal)
         self.vbass_slider.setRange(0, 100)
         self.vbass_value = QLabel("")
@@ -142,7 +144,7 @@ class EqualizerPanel(QWidget):
         vbass_row.addWidget(self.vbass_slider, 1)
         vbass_row.addWidget(self.vbass_value)
 
-        eq_box = QGroupBox("Equalizador do Sound Agent (10 bandas)")
+        eq_box = QGroupBox(tr("Equalizador do Sound Agent (10 bandas)"))
         eq_box.setObjectName("panel")
         eq_layout = QVBoxLayout()
         eq_layout.addLayout(presets_row)
@@ -159,23 +161,23 @@ class EqualizerPanel(QWidget):
             slider.setTickInterval(int(6 * STEPS_PER_DB))
         self.bass_value = QLabel("0.0 dB")
         self.treble_value = QLabel("0.0 dB")
-        self.agc_checkbox = QCheckBox("Ganho automatico (AGC)")
-        self.tone_reset = QPushButton("Zerar")
+        self.agc_checkbox = QCheckBox(tr("Ganho automatico (AGC)"))
+        self.tone_reset = QPushButton(tr("Zerar"))
         self.tone_reset.setObjectName("secondaryButton")
         self.tone_status = QLabel("")
         self.tone_status.setObjectName("hintLabel")
         tone_grid = QGridLayout()
-        tone_grid.addWidget(QLabel("Graves"), 0, 0)
+        tone_grid.addWidget(QLabel(tr("Graves")), 0, 0)
         tone_grid.addWidget(self.bass_slider, 0, 1)
         tone_grid.addWidget(self.bass_value, 0, 2)
-        tone_grid.addWidget(QLabel("Agudos"), 1, 0)
+        tone_grid.addWidget(QLabel(tr("Agudos")), 1, 0)
         tone_grid.addWidget(self.treble_slider, 1, 1)
         tone_grid.addWidget(self.treble_value, 1, 2)
         tone_row = QHBoxLayout()
         tone_row.addWidget(self.agc_checkbox)
         tone_row.addStretch(1)
         tone_row.addWidget(self.tone_reset)
-        tone_box = QGroupBox("Tom do radio (no proprio chip, sem instalar nada)")
+        tone_box = QGroupBox(tr("Tom do radio (no proprio chip, sem instalar nada)"))
         tone_box.setObjectName("panel")
         tone_layout = QVBoxLayout()
         tone_layout.addLayout(tone_grid)
@@ -220,10 +222,10 @@ class EqualizerPanel(QWidget):
         self._loading = True
         self.preset_combo.clear()
         for name in FACTORY_PRESETS:
-            self.preset_combo.addItem(name, ("factory", name))
+            self.preset_combo.addItem(tr(name), ("factory", name))
         for name in sorted(self.user_presets):
-            self.preset_combo.addItem(f"{name} (meu)", ("user", name))
-        self.preset_combo.addItem("Personalizado", ("custom", ""))
+            self.preset_combo.addItem(tr("{0} (meu)").format(name), ("user", name))
+        self.preset_combo.addItem(tr("Personalizado"), ("custom", ""))
         self._select_preset(self.eq.preset)
         self._loading = False
 
@@ -253,19 +255,19 @@ class EqualizerPanel(QWidget):
         self._schedule_write()
 
     def _save_preset(self) -> None:
-        name, ok = QInputDialog.getText(self, "Salvar predefinicao", "Nome da predefinicao:")
+        name, ok = QInputDialog.getText(self, tr("Salvar predefinicao"), tr("Nome da predefinicao:"))
         name = (name or "").strip()[:24]
         if not ok or not name:
             return
         if name in FACTORY_PRESETS:
-            QMessageBox.information(self, "Salvar predefinicao", "Escolha um nome diferente das predefinicoes de fabrica.")
+            QMessageBox.information(self, tr("Salvar predefinicao"), tr("Escolha um nome diferente das predefinicoes de fabrica."))
             return
         self.user_presets[name] = list(self.eq.gains)
         self.settings.setValue("equalizer_presets", json.dumps(self.user_presets))
         self.eq.preset = name
         self._fill_presets()
         self._persist()
-        self.message.emit(f"Predefinicao '{name}' salva.")
+        self.message.emit(tr("Predefinicao '{0}' salva.").format(name))
 
     def _delete_preset(self) -> None:
         kind, name = self.preset_combo.currentData() or ("custom", "")
@@ -329,7 +331,7 @@ class EqualizerPanel(QWidget):
         try:
             write_config(self.eq, status.config_path)
         except OSError as exc:
-            self.message.emit(f"Equalizador: nao foi possivel gravar a configuracao ({exc}).")
+            self.message.emit(tr("Equalizador: nao foi possivel gravar a configuracao ({0}).").format(exc))
 
     last_ready = False
 
@@ -337,7 +339,7 @@ class EqualizerPanel(QWidget):
         status = apo_status()
         self.last_ready = status.ready
         self.status_label.setText(status.summary)
-        self.install_button.setText("Reativar equalizador" if status.ready else "Ativar equalizador")
+        self.install_button.setText(tr("Reativar equalizador") if status.ready else tr("Ativar equalizador"))
         self.remove_button.setEnabled(status.on_philips)
         if status.installed:
             self.apply_equalizer()
@@ -345,9 +347,9 @@ class EqualizerPanel(QWidget):
     def _confirm_remove(self) -> None:
         answer = QMessageBox.question(
             self,
-            "Remover equalizador",
-            "Tirar o equalizador da saida Philips? O Equalizer APO continua instalado "
-            "(pode ser desinstalado pelo Windows).",
+            tr("Remover equalizador"),
+            tr("Tirar o equalizador da saida Philips? O Equalizer APO continua instalado "
+            "(pode ser desinstalado pelo Windows)."),
         )
         if answer == QMessageBox.Yes:
             self.remove_requested.emit()
@@ -364,15 +366,15 @@ class EqualizerPanel(QWidget):
             self._chip = self._chip_tone_factory()
         except Exception as exc:  # noqa: BLE001
             self._chip = None
-            self.tone_status.setText(f"Controles do chip indisponiveis: {exc}")
+            self.tone_status.setText(tr("Controles do chip indisponiveis: {0}").format(exc))
         available = bool(self._chip is not None and self._chip.available)
         # Sliders stay usable: a move made while the radio is away is applied
         # as soon as it comes back (see _tone_changed).
         self.agc_checkbox.setEnabled(bool(available and self._chip.has_agc))
         if not available:
-            self.tone_status.setText("Saida Philips nao encontrada. Conecte o radio em PC LINK.")
+            self.tone_status.setText(tr("Saida Philips nao encontrada. Conecte o radio em PC LINK."))
             return False
-        self.tone_status.setText("Aplicado direto no chip do radio.")
+        self.tone_status.setText(tr("Aplicado direto no chip do radio."))
         if keep_sliders:
             return True
         self._loading = True
@@ -404,7 +406,7 @@ class EqualizerPanel(QWidget):
         # leaves/returns to PC Link or the cable is replugged: reconnect once.
         self.connect_chip(keep_sliders=True)
         if not self._apply_tone(bass, treble):
-            self.tone_status.setText("Saida Philips nao encontrada. Conecte o radio em PC LINK.")
+            self.tone_status.setText(tr("Saida Philips nao encontrada. Conecte o radio em PC LINK."))
 
     def _apply_tone(self, bass: float, treble: float) -> bool:
         if self._chip is None or not self._chip.available:
@@ -422,7 +424,7 @@ class EqualizerPanel(QWidget):
         try:
             self._chip.set_agc(self.agc_checkbox.isChecked())
         except Exception as exc:  # noqa: BLE001
-            self.tone_status.setText(f"Falha ao ajustar o AGC: {exc}")
+            self.tone_status.setText(tr("Falha ao ajustar o AGC: {0}").format(exc))
 
     def _reset_tone(self) -> None:
         self.bass_slider.setValue(0)

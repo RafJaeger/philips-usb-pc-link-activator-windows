@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -37,6 +39,8 @@ from PySide6.QtWidgets import (
 )
 
 import admin_tasks
+import i18n
+from i18n import tr
 from display_modes import EFFECT_NAMES, EFFECTS, MODE_NAMES, MODES, DisplayComposer
 from media_session import MediaMonitor
 from notifications import NotificationWatcher
@@ -135,34 +139,40 @@ class MainWindow(QMainWindow):
         )
         self.title_label = self.header.title
         self.lcd = LcdPanel()
-        self.profile_label = QLabel("Perfil: detectando aparelho USB PC Link...")
+        self.profile_label = QLabel(tr("Perfil: detectando aparelho USB PC Link..."))
         self.profile_label.setObjectName("profileLabel")
-        self.status_label = QLabel("Verificando Philips Audio Set...")
+        self.status_label = QLabel(tr("Verificando Philips Audio Set..."))
         self.status_label.setObjectName("statusLabel")
 
         self.settings = QSettings("RafJaeger", "PhilipsUSBPCLinkActivator")
 
         self.family_combo = QComboBox()
-        self.family_combo.addItem("FWM / FWC (padrao)", "FWM")
-        self.family_combo.addItem("MCM (Sound Agent 2)", "MCM")
+        self.family_combo.addItem(tr("FWM / FWC (padrao)"), "FWM")
+        self.family_combo.addItem(tr("MCM (Sound Agent 2)"), "MCM")
         saved_family = str(self.settings.value("device_family", "FWM")).upper()
         saved_index = self.family_combo.findData(saved_family)
         self.family_combo.setCurrentIndex(saved_index if saved_index >= 0 else 0)
 
-        self.install_button = QPushButton("Instalar Driver WinUSB")
-        self.activate_button = QPushButton("Ativar PC Link Agora")
-        self.default_button = QPushButton("Usar Como Saida Padrao")
-        self.learn_button = QPushButton("Aprender Controle")
-        self.log_button = QPushButton("Gerar Log")
-        self.restore_button = QPushButton("Restaurar Controle HID")
-        self.about_button = QPushButton("Sobre")
-        self.buttons_checkbox = QCheckBox("Ativar botoes do radio")
+        self.install_button = QPushButton(tr("Instalar Driver WinUSB"))
+        self.activate_button = QPushButton(tr("Ativar PC Link Agora"))
+        self.default_button = QPushButton(tr("Usar Como Saida Padrao"))
+        self.learn_button = QPushButton(tr("Aprender Controle"))
+        self.log_button = QPushButton(tr("Gerar Log"))
+        self.restore_button = QPushButton(tr("Restaurar Controle HID"))
+        self.about_button = QPushButton(tr("Sobre"))
+        self.buttons_checkbox = QCheckBox(tr("Ativar botoes do radio"))
         self.buttons_checkbox.setChecked(True)
-        self.auto_checkbox = QCheckBox("Auto-reativar")
+        self.auto_checkbox = QCheckBox(tr("Auto-reativar"))
         self.auto_checkbox.setChecked(True)
-        self.startup_checkbox = QCheckBox("Iniciar com o Windows")
+        self.startup_checkbox = QCheckBox(tr("Iniciar com o Windows"))
         self.startup_checkbox.setChecked(get_start_with_windows())
-        self.display_checkbox = QCheckBox("Usar o visor do radio")
+        self.language_combo = QComboBox()
+        for value, name in i18n.choice_names():
+            self.language_combo.addItem(name, value)
+        saved_language = str(self.settings.value(i18n.SETTINGS_KEY, "auto"))
+        self.language_combo.setCurrentIndex(max(0, self.language_combo.findData(saved_language)))
+        self.restart_requested = False
+        self.display_checkbox = QCheckBox(tr("Usar o visor do radio"))
         self.display_checkbox.setChecked(self._setting_bool("show_title", True))
         self.mode_combo = QComboBox()
         for mode in MODES:
@@ -175,26 +185,26 @@ class MainWindow(QMainWindow):
         self.effect_combo.setCurrentIndex(effect_index if effect_index >= 0 else 0)
         self.free_text_edit = QLineEdit(str(self.settings.value("display_text", "") or ""))
         self.free_text_edit.setMaxLength(80)
-        self.free_text_edit.setPlaceholderText("Texto livre para o modo Texto (ex.: BOA NOITE)")
-        self.notify_checkbox = QCheckBox("Mostrar notificacoes do Windows no visor")
+        self.free_text_edit.setPlaceholderText(tr("Texto livre para o modo Texto (ex.: BOA NOITE)"))
+        self.notify_checkbox = QCheckBox(tr("Mostrar notificacoes do Windows no visor"))
         self.notify_checkbox.setChecked(self._setting_bool("windows_notifications", True))
-        self.notify_body_checkbox = QCheckBox("Mostrar tambem o texto das mensagens")
+        self.notify_body_checkbox = QCheckBox(tr("Mostrar tambem o texto das mensagens"))
         self.notify_body_checkbox.setChecked(self._setting_bool("notification_body", False))
-        self.notices_checkbox = QCheckBox("Avisos no visor (volume, mudo, pausa)")
+        self.notices_checkbox = QCheckBox(tr("Avisos no visor (volume, mudo, pausa)"))
         self.notices_checkbox.setChecked(self._setting_bool("display_notices", True))
         self.display_hint = QLabel(
-            "Os 2 botoes de playlist do radio (proxima/anterior) trocam o modo do visor."
+            tr("Os 2 botoes de playlist do radio (proxima/anterior) trocam o modo do visor.")
         )
         self.display_hint.setObjectName("hintLabel")
         self.display_preview = QLabel("-" * 8)
-        self.display_preview.setToolTip("O que o visor do radio esta mostrando agora")
+        self.display_preview.setToolTip(tr("O que o visor do radio esta mostrando agora"))
         self.display_preview.setObjectName("displayPreview")
         self.width_spin = QSpinBox()
         self.width_spin.setRange(4, MAX_TEXT_CHARS)
         self.width_spin.setSuffix(" caracteres")
         self.width_spin.setToolTip(
-            "Quantos caracteres cabem no visor do radio. FWM589: 8. "
-            "Textos maiores rolam automaticamente."
+            tr("Quantos caracteres cabem no visor do radio. FWM589: 8. "
+            "Textos maiores rolam automaticamente.")
         )
         try:
             saved_width = int(self.settings.value("display_width", DEFAULT_DISPLAY_WIDTH))
@@ -202,19 +212,19 @@ class MainWindow(QMainWindow):
             saved_width = DEFAULT_DISPLAY_WIDTH
         self.width_spin.setValue(max(4, min(MAX_TEXT_CHARS, saved_width)))
         self.volume_combo = QComboBox()
-        self.volume_combo.addItem("Volume do Windows (padrao)", "windows")
-        self.volume_combo.addItem("Somente a saida Philips", "philips")
+        self.volume_combo.addItem(tr("Volume do Windows (padrao)"), "windows")
+        self.volume_combo.addItem(tr("Somente a saida Philips"), "philips")
         saved_volume = str(self.settings.value("volume_mode", "windows")).lower()
         volume_index = self.volume_combo.findData(saved_volume)
         self.volume_combo.setCurrentIndex(volume_index if volume_index >= 0 else 0)
         set_volume_mode(self.selected_volume_mode())
-        self.soft_volume_checkbox = QCheckBox("Corrigir volume do Windows na saida Philips")
+        self.soft_volume_checkbox = QCheckBox(tr("Corrigir volume do Windows na saida Philips"))
         self.soft_volume_checkbox.setToolTip(
-            "O chip do radio ignora o volume do USB Audio (so o mudo funciona). "
-            "Ligado: o app aplica o volume do Windows no proprio som, como o volume do YouTube."
+            tr("O chip do radio ignora o volume do USB Audio (so o mudo funciona). "
+            "Ligado: o app aplica o volume do Windows no proprio som, como o volume do YouTube.")
         )
         self.soft_volume_checkbox.setChecked(self._setting_bool("software_volume", True))
-        self.now_playing_label = QLabel("Tocando agora: -")
+        self.now_playing_label = QLabel(tr("Tocando agora: -"))
         self.now_playing_label.setObjectName("nowPlayingLabel")
 
         self.log_box = QTextEdit()
@@ -237,20 +247,20 @@ class MainWindow(QMainWindow):
         self.bridge.equalizer_done.connect(self.equalizer_panel.refresh_status)
 
         self.activate_button.setObjectName("bigButton")
-        self.step_driver = StepRow(1, "Driver de controle (WinUSB)", self.install_button)
-        self.step_link = StepRow(2, "USB PC Link ativo", self.activate_button)
-        self.step_output = StepRow(3, "Philips como saida de som do Windows", self.default_button)
+        self.step_driver = StepRow(1, tr("Driver de controle (WinUSB)"), self.install_button)
+        self.step_link = StepRow(2, tr("USB PC Link ativo"), self.activate_button)
+        self.step_output = StepRow(3, tr("Philips como saida de som do Windows"), self.default_button)
 
         home = self._page(
-            "Inicio",
-            "Coloque o radio em PC LINK e siga os 3 passos. Quando todos estiverem verdes, e so tocar.",
+            tr("Inicio"),
+            tr("Coloque o radio em PC LINK e siga os 3 passos. Quando todos estiverem verdes, e so tocar."),
             self._card(
-                "Aparelho",
+                tr("Aparelho"),
                 self.status_label,
                 self.profile_label,
                 self._field(
-                    "Modelo do aparelho", self.family_combo,
-                    "FWM/FWC: ativacao padrao. MCM: Sound Agent 2 (MCM530/570/590/595).",
+                    tr("Modelo do aparelho"), self.family_combo,
+                    tr("FWM/FWC: ativacao padrao. MCM: Sound Agent 2 (MCM530/570/590/595)."),
                 ),
             ),
             self.step_driver,
@@ -259,36 +269,36 @@ class MainWindow(QMainWindow):
         )
 
         display = self._page(
-            "Visor do radio",
-            "O que aparece no visor do aparelho. Os 2 botoes de playlist do radio tambem trocam o modo.",
+            tr("Visor do radio"),
+            tr("O que aparece no visor do aparelho. Os 2 botoes de playlist do radio tambem trocam o modo."),
             self._card(
-                "Conteudo",
+                tr("Conteudo"),
                 self.display_checkbox,
                 self._field(
-                    "Modo", self.mode_combo,
-                    "Musica (titulo e artista), relogio, CPU/RAM, internet, texto livre ou tudo alternando.",
+                    tr("Modo"), self.mode_combo,
+                    tr("Musica (titulo e artista), relogio, CPU/RAM, internet, texto livre ou tudo alternando."),
                 ),
                 self._field(
-                    "Efeito da musica", self.effect_combo,
-                    "Como o titulo entra quando nao cabe no visor. Relogio, PC e avisos ficam parados.",
+                    tr("Efeito da musica"), self.effect_combo,
+                    tr("Como o titulo entra quando nao cabe no visor. Relogio, PC e avisos ficam parados."),
                 ),
-                self._field("Texto livre", self.free_text_edit, "Usado no modo Texto livre."),
+                self._field(tr("Texto livre"), self.free_text_edit, tr("Usado no modo Texto livre.")),
             ),
             self._card(
-                "Notificacoes do Windows",
+                tr("Notificacoes do Windows"),
                 self.notify_checkbox,
                 self._hint(
-                    "Mensagens do WhatsApp, Discord, e-mail etc. aparecem na hora: primeiro o nome "
-                    "do app, depois o titulo. O Windows pode pedir permissao na primeira vez."
+                    tr("Mensagens do WhatsApp, Discord, e-mail etc. aparecem na hora: primeiro o nome "
+                    "do app, depois o titulo. O Windows pode pedir permissao na primeira vez.")
                 ),
                 self.notify_body_checkbox,
-                self._hint("Desligado por privacidade: so o app e o titulo (remetente) aparecem."),
+                self._hint(tr("Desligado por privacidade: so o app e o titulo (remetente) aparecem.")),
             ),
             self._card(
-                "Ajustes",
+                tr("Ajustes"),
                 self._field(
-                    "Largura do visor", self.width_spin,
-                    "FWM589: 8 caracteres. Acima de 16 o visor do aparelho trava, por isso o limite.",
+                    tr("Largura do visor"), self.width_spin,
+                    tr("FWM589: 8 caracteres. Acima de 16 o visor do aparelho trava, por isso o limite."),
                 ),
                 self.notices_checkbox,
                 self.now_playing_label,
@@ -296,14 +306,14 @@ class MainWindow(QMainWindow):
         )
 
         sound = self._page(
-            "Som",
-            "Volume do Windows na saida Philips, equalizador do Sound Agent e o tom do proprio radio.",
+            tr("Som"),
+            tr("Volume do Windows na saida Philips, equalizador do Sound Agent e o tom do proprio radio."),
             self._card(
-                "Volume",
+                tr("Volume"),
                 self.soft_volume_checkbox,
                 self._field(
-                    "Botoes de volume do radio", self.volume_combo,
-                    "Volume do Windows mostra o indicador na tela, como uma tecla de volume.",
+                    tr("Botoes de volume do radio"), self.volume_combo,
+                    tr("Volume do Windows mostra o indicador na tela, como uma tecla de volume."),
                 ),
             ),
             self.equalizer_panel,
@@ -312,49 +322,53 @@ class MainWindow(QMainWindow):
         self.learn_button.setMinimumWidth(240)
         self.restore_button.setMinimumWidth(240)
         control = self._page(
-            "Controle",
-            "Botoes do painel e do controle remoto do radio no PC.",
+            tr("Controle"),
+            tr("Botoes do painel e do controle remoto do radio no PC."),
             self._card(
-                "Botoes do radio",
+                tr("Botoes do radio"),
                 self.buttons_checkbox,
-                self._hint("Play/pause, parar, proxima, anterior, mudo e volume viram comandos do Windows."),
+                self._hint(tr("Play/pause, parar, proxima, anterior, mudo e volume viram comandos do Windows.")),
             ),
             self._card(
-                "Controle remoto",
-                self._row(self.learn_button, self._hint("Ensina ao app os codigos do seu controle, botao por botao.")),
+                tr("Controle remoto"),
+                self._row(self.learn_button, self._hint(tr("Ensina ao app os codigos do seu controle, botao por botao."))),
             ),
             self._card(
-                "Avancado",
-                self._row(self.restore_button, self._hint("Devolve a interface de controle ao driver HID do Windows.")),
+                tr("Avancado"),
+                self._row(self.restore_button, self._hint(tr("Devolve a interface de controle ao driver HID do Windows."))),
             ),
         )
 
         self.log_button.setMinimumWidth(200)
         self.about_button.setMinimumWidth(200)
         settings_page = self._page(
-            "Configuracoes",
-            "Como o app se comporta no dia a dia.",
+            tr("Configuracoes"),
+            tr("Como o app se comporta no dia a dia."),
             self._card(
-                "Inicializacao",
+                tr("Inicializacao"),
                 self.auto_checkbox,
-                self._hint("Ativa o PC Link de novo sozinho quando o radio reconecta ou volta ao PC LINK."),
+                self._hint(tr("Ativa o PC Link de novo sozinho quando o radio reconecta ou volta ao PC LINK.")),
                 self.startup_checkbox,
-                self._hint("Abre minimizado na bandeja quando o Windows inicia."),
+                self._hint(tr("Abre minimizado na bandeja quando o Windows inicia.")),
             ),
             self._card(
-                "Suporte",
-                self._row(self.log_button, self._hint("Salva um arquivo com tudo que o app sabe do aparelho.")),
-                self._row(self.about_button, self._hint("Versao, creditos e licencas.")),
+                tr("Idioma"),
+                self._field(tr("Idioma do app"), self.language_combo, tr("O app reinicia para trocar o idioma.")),
+            ),
+            self._card(
+                tr("Suporte"),
+                self._row(self.log_button, self._hint(tr("Salva um arquivo com tudo que o app sabe do aparelho."))),
+                self._row(self.about_button, self._hint(tr("Versao, creditos e licencas."))),
             ),
         )
 
         surround_page = self._page(
             "Surround Link",
-            "Junte varios radios e monte um home theater: estereo, 5.1, 7.1 ou do seu jeito.",
+            tr("Junte varios radios e monte um home theater: estereo, 5.1, 7.1 ou do seu jeito."),
             self.surround_panel,
         )
 
-        log_page = self._page("Log", "Tudo o que o app fez nesta sessao.", self.log_box)
+        log_page = self._page(tr("Log"), tr("Tudo o que o app fez nesta sessao."), self.log_box)
         self.log_page = log_page
 
         self.pages = QStackedWidget()
@@ -370,13 +384,13 @@ class MainWindow(QMainWindow):
         nav_group = QButtonGroup(self)
         nav_group.setExclusive(True)
         pages = (
-            ("⌂   Inicio", home),
-            ("▣   Visor", display),
-            ("♫   Som", sound),
-            ("◎   Controle", control),
-            ("◈   Surround Link", surround_page),
-            ("⚙   Configuracoes", settings_page),
-            ("☰   Log", log_page),
+            (tr("⌂   Inicio"), home),
+            (tr("▣   Visor"), display),
+            (tr("♫   Som"), sound),
+            (tr("◎   Controle"), control),
+            (tr("◈   Surround Link"), surround_page),
+            (tr("⚙   Configuracoes"), settings_page),
+            (tr("☰   Log"), log_page),
         )
         for index, (label, page) in enumerate(pages):
             self.pages.addWidget(page)
@@ -391,7 +405,7 @@ class MainWindow(QMainWindow):
             nav_layout.addWidget(button)
             self.nav_buttons.append(button)
         nav_layout.addStretch(1)
-        version = QLabel(f"versao {app_version()}")
+        version = QLabel(tr("versao {0}").format(app_version()))
         self.sidebar_version = version
         version.setObjectName("fieldHelp")
         version.setAlignment(Qt.AlignCenter)
@@ -431,6 +445,7 @@ class MainWindow(QMainWindow):
         self.about_button.clicked.connect(self.show_about)
         self.buttons_checkbox.stateChanged.connect(self.sync_button_listener)
         self.startup_checkbox.stateChanged.connect(self.sync_startup)
+        self.language_combo.currentIndexChanged.connect(self.change_language)
         self.display_checkbox.stateChanged.connect(self.on_display_changed)
         self.width_spin.valueChanged.connect(self.on_display_width_changed)
         self.soft_volume_checkbox.stateChanged.connect(self.on_software_volume_changed)
@@ -484,8 +499,8 @@ class MainWindow(QMainWindow):
         self.radio_listener.set_safe_mode(self._safe_mode)
         if self._safe_mode:
             self.log(
-                "Modo seguro ativo: o radio reiniciou antes com o codigo do driver Philips, "
-                "entao o app so faz a ativacao simples. Para sair dele, troque o tipo de aparelho."
+                tr("Modo seguro ativo: o radio reiniciou antes com o codigo do driver Philips, "
+                "entao o app so faz a ativacao simples. Para sair dele, troque o tipo de aparelho.")
             )
         self._last_auto_log = 0.0
         self._operation_lock = threading.Lock()
@@ -571,36 +586,36 @@ class MainWindow(QMainWindow):
         bar = self.menuBar()
         bar.clear()
 
-        file_menu = bar.addMenu("&Arquivo")
-        for index, name in enumerate(("Inicio", "Visor", "Som", "Controle", "Configuracoes", "Log")):
-            self._menu_button(file_menu, f"Ir para {name}", lambda i=index: self.show_page(i))
+        file_menu = bar.addMenu(tr("&Arquivo"))
+        for index, name in enumerate((tr("Inicio"), tr("Visor"), tr("Som"), tr("Controle"), tr("Configuracoes"), tr("Log"))):
+            self._menu_button(file_menu, tr("Ir para {0}").format(name), lambda i=index: self.show_page(i))
         file_menu.addSeparator()
-        self._menu_button(file_menu, "Gerar log de suporte...", self.export_log_now, self.log_button)
+        self._menu_button(file_menu, tr("Gerar log de suporte..."), self.export_log_now, self.log_button)
         file_menu.addSeparator()
-        self._menu_button(file_menu, "Minimizar para a bandeja", self.hide)
-        self._menu_button(file_menu, "Sair", self.quit_from_tray)
+        self._menu_button(file_menu, tr("Minimizar para a bandeja"), self.hide)
+        self._menu_button(file_menu, tr("Sair"), self.quit_from_tray)
 
-        device_menu = bar.addMenu("A&parelho")
-        self._menu_button(device_menu, "Ativar PC Link agora", self.activate_now, self.activate_button)
-        self._menu_button(device_menu, "Instalar driver WinUSB", self.install_driver, self.install_button)
-        self._menu_button(device_menu, "Usar o radio como saida de som", self.set_default_output_now, self.default_button)
+        device_menu = bar.addMenu(tr("A&parelho"))
+        self._menu_button(device_menu, tr("Ativar PC Link agora"), self.activate_now, self.activate_button)
+        self._menu_button(device_menu, tr("Instalar driver WinUSB"), self.install_driver, self.install_button)
+        self._menu_button(device_menu, tr("Usar o radio como saida de som"), self.set_default_output_now, self.default_button)
         device_menu.addSeparator()
-        self._menu_choices(device_menu, "Modelo do aparelho", self.family_combo)
-        self._menu_check(device_menu, "Reativar automaticamente", self.auto_checkbox)
+        self._menu_choices(device_menu, tr("Modelo do aparelho"), self.family_combo)
+        self._menu_check(device_menu, tr("Reativar automaticamente"), self.auto_checkbox)
         device_menu.addSeparator()
-        self._menu_button(device_menu, "Restaurar controle HID do Windows", self.restore_control_driver_now, self.restore_button)
+        self._menu_button(device_menu, tr("Restaurar controle HID do Windows"), self.restore_control_driver_now, self.restore_button)
 
-        display_menu = bar.addMenu("&Visor")
-        self._menu_check(display_menu, "Usar o visor do radio", self.display_checkbox)
-        self._menu_choices(display_menu, "Modo", self.mode_combo)
-        self._menu_choices(display_menu, "Efeito da musica", self.effect_combo)
-        width_menu = display_menu.addMenu("Largura do visor")
+        display_menu = bar.addMenu(tr("&Visor"))
+        self._menu_check(display_menu, tr("Usar o visor do radio"), self.display_checkbox)
+        self._menu_choices(display_menu, tr("Modo"), self.mode_combo)
+        self._menu_choices(display_menu, tr("Efeito da musica"), self.effect_combo)
+        width_menu = display_menu.addMenu(tr("Largura do visor"))
 
         def rebuild_widths() -> None:
             width_menu.clear()
             group = QActionGroup(width_menu)
             for width in (8, 10, 12, 14, 16):
-                action = QAction(f"{width} caracteres", width_menu)
+                action = QAction(tr("{0} caracteres").format(width), width_menu)
                 action.setCheckable(True)
                 action.setChecked(self.width_spin.value() == width)
                 action.triggered.connect(lambda _checked=False, w=width: self.width_spin.setValue(w))
@@ -609,37 +624,37 @@ class MainWindow(QMainWindow):
 
         width_menu.aboutToShow.connect(rebuild_widths)
         rebuild_widths()
-        self._menu_check(display_menu, "Avisos no visor (volume, mudo, pausa)", self.notices_checkbox)
+        self._menu_check(display_menu, tr("Avisos no visor (volume, mudo, pausa)"), self.notices_checkbox)
         display_menu.addSeparator()
-        self._menu_check(display_menu, "Notificacoes do Windows no visor", self.notify_checkbox)
-        self._menu_check(display_menu, "Mostrar o texto das mensagens", self.notify_body_checkbox)
-        self._menu_button(display_menu, "Editar texto livre...", self.edit_free_text)
+        self._menu_check(display_menu, tr("Notificacoes do Windows no visor"), self.notify_checkbox)
+        self._menu_check(display_menu, tr("Mostrar o texto das mensagens"), self.notify_body_checkbox)
+        self._menu_button(display_menu, tr("Editar texto livre..."), self.edit_free_text)
 
-        sound_menu = bar.addMenu("&Som")
-        self._menu_check(sound_menu, "Corrigir volume do Windows na saida Philips", self.soft_volume_checkbox)
-        self._menu_choices(sound_menu, "Botoes de volume do radio", self.volume_combo)
+        sound_menu = bar.addMenu(tr("&Som"))
+        self._menu_check(sound_menu, tr("Corrigir volume do Windows na saida Philips"), self.soft_volume_checkbox)
+        self._menu_choices(sound_menu, tr("Botoes de volume do radio"), self.volume_combo)
         sound_menu.addSeparator()
         panel = self.equalizer_panel
-        self._menu_check(sound_menu, "Equalizador ligado", panel.enabled_checkbox)
-        self._menu_choices(sound_menu, "Predefinicao do equalizador", panel.preset_combo)
-        self._menu_button(sound_menu, "Ativar equalizador", panel.install_requested.emit, panel.install_button)
-        self._menu_button(sound_menu, "Remover equalizador da saida Philips", panel._confirm_remove, panel.remove_button)
+        self._menu_check(sound_menu, tr("Equalizador ligado"), panel.enabled_checkbox)
+        self._menu_choices(sound_menu, tr("Predefinicao do equalizador"), panel.preset_combo)
+        self._menu_button(sound_menu, tr("Ativar equalizador"), panel.install_requested.emit, panel.install_button)
+        self._menu_button(sound_menu, tr("Remover equalizador da saida Philips"), panel._confirm_remove, panel.remove_button)
         sound_menu.addSeparator()
-        self._menu_button(sound_menu, "Zerar graves e agudos do radio", panel._reset_tone, panel.tone_reset)
+        self._menu_button(sound_menu, tr("Zerar graves e agudos do radio"), panel._reset_tone, panel.tone_reset)
 
-        control_menu = bar.addMenu("&Controle")
-        self._menu_check(control_menu, "Ativar botoes do radio", self.buttons_checkbox)
-        self._menu_button(control_menu, "Aprender controle remoto...", self.learn_remote_now, self.learn_button)
+        control_menu = bar.addMenu(tr("&Controle"))
+        self._menu_check(control_menu, tr("Ativar botoes do radio"), self.buttons_checkbox)
+        self._menu_button(control_menu, tr("Aprender controle remoto..."), self.learn_remote_now, self.learn_button)
 
-        help_menu = bar.addMenu("Aj&uda")
-        self._menu_button(help_menu, "Como usar", self.show_help)
-        self._menu_button(help_menu, "Abrir o log", lambda: self.show_page(self.pages.indexOf(self.log_page)))
+        help_menu = bar.addMenu(tr("Aj&uda"))
+        self._menu_button(help_menu, tr("Como usar"), self.show_help)
+        self._menu_button(help_menu, tr("Abrir o log"), lambda: self.show_page(self.pages.indexOf(self.log_page)))
         help_menu.addSeparator()
-        self._menu_button(help_menu, "Sobre", self.show_about)
+        self._menu_button(help_menu, tr("Sobre"), self.show_about)
 
     def edit_free_text(self) -> None:
         text, ok = QInputDialog.getText(
-            self, "Texto livre", "Texto para o modo Texto livre do visor:", text=self.free_text_edit.text()
+            self, tr("Texto livre"), tr("Texto para o modo Texto livre do visor:"), text=self.free_text_edit.text()
         )
         if ok:
             self.free_text_edit.setText(text)
@@ -647,8 +662,8 @@ class MainWindow(QMainWindow):
     def show_help(self) -> None:
         QMessageBox.information(
             self,
-            "Como usar",
-            "1. Ligue o radio, conecte o cabo USB e escolha PC LINK no aparelho.\n"
+            tr("Como usar"),
+            tr("1. Ligue o radio, conecte o cabo USB e escolha PC LINK no aparelho.\n"
             "2. Na pagina Inicio, siga os 3 passos ate todos ficarem verdes.\n"
             "3. Toque musica no PC: ela sai pelo radio e o titulo aparece no visor.\n\n"
             "Visor: escolha musica, relogio, PC, internet ou texto. Os 2 botoes de playlist "
@@ -657,7 +672,7 @@ class MainWindow(QMainWindow):
             "e os graves/agudos do radio ficam na pagina Som.\n"
             "Controle: botoes do radio e do controle remoto viram comandos do Windows.\n"
             "Surround Link: varios radios no USB tocando juntos, em estereo, 5.1, 7.1 ou do seu jeito. Cada radio pode ter um texto proprio no visor, e da para usar tambem som que nao e Philips ligado no P2 do PC. "
-            "Precisa do VB-CABLE, que a propria pagina baixa e instala.",
+            "Precisa do VB-CABLE, que a propria pagina baixa e instala."),
         )
 
     # ----- size and density -----
@@ -769,26 +784,26 @@ class MainWindow(QMainWindow):
 
     def _update_steps(self, status) -> None:
         if not status.present:
-            self.step_driver.set_state("idle", "Conecte o cabo USB e coloque o radio em PC LINK.")
+            self.step_driver.set_state("idle", tr("Conecte o cabo USB e coloque o radio em PC LINK."))
         elif admin_tasks.is_winusb(status.interface3_service):
-            interface = status.profile.control_hardware_id_suffix if status.profile else "de controle"
-            self.step_driver.set_state("done", f"Instalado somente na interface de controle ({interface}).")
+            interface = status.profile.control_hardware_id_suffix if status.profile else tr("de controle")
+            self.step_driver.set_state("done", tr("Instalado somente na interface de controle ({0}).").format(interface))
         else:
-            self.step_driver.set_state("todo", "Clique para instalar. O Windows vai pedir permissao.")
+            self.step_driver.set_state("todo", tr("Clique para instalar. O Windows vai pedir permissao."))
         if self._pc_link_active and status.interface3_ok:
-            self.step_link.set_state("done", "O radio esta recebendo o som do PC.")
+            self.step_link.set_state("done", tr("O radio esta recebendo o som do PC."))
         elif status.interface3_ok:
-            self.step_link.set_state("todo", "Clique para ativar (o app tambem reativa sozinho).")
+            self.step_link.set_state("todo", tr("Clique para ativar (o app tambem reativa sozinho)."))
         else:
-            self.step_link.set_state("idle", "Disponivel depois do passo 1.")
+            self.step_link.set_state("idle", tr("Disponivel depois do passo 1."))
         if self.surround_panel.active:
-            self.step_output.set_state("done", "O som esta indo pelo Surround Link.")
+            self.step_output.set_state("done", tr("O som esta indo pelo Surround Link."))
         elif status.default_output:
-            self.step_output.set_state("done", "O som do Windows sai pelo radio.")
+            self.step_output.set_state("done", tr("O som do Windows sai pelo radio."))
         elif status.audio_present:
-            self.step_output.set_state("todo", "Clique para mandar o som do Windows para o radio.")
+            self.step_output.set_state("todo", tr("Clique para mandar o som do Windows para o radio."))
         else:
-            self.step_output.set_state("idle", "A saida de som do radio ainda nao apareceu no Windows.")
+            self.step_output.set_state("idle", tr("A saida de som do radio ainda nao apareceu no Windows."))
 
     def _setting_bool(self, key: str, default: bool) -> bool:
         value = self.settings.value(key, default)
@@ -804,15 +819,15 @@ class MainWindow(QMainWindow):
         self.settings.setValue("volume_mode", mode)
         set_volume_mode(mode)
         if mode == "windows":
-            self.log("Botoes de volume do radio: volume do Windows (saida padrao).")
+            self.log(tr("Botoes de volume do radio: volume do Windows (saida padrao)."))
         else:
-            self.log("Botoes de volume do radio: somente a saida Philips.")
+            self.log(tr("Botoes de volume do radio: somente a saida Philips."))
 
     def on_display_changed(self, _state: int | None = None) -> None:
         enabled = self.display_checkbox.isChecked()
         self._show_title = enabled
         self.settings.setValue("show_title", enabled)
-        self.log("Visor do radio: " + ("ligado." if enabled else "desligado."))
+        self.log(tr("Visor do radio: ") + ("ligado." if enabled else "desligado."))
         self.sync_button_listener()
 
     # ----- Visor -----
@@ -831,14 +846,14 @@ class MainWindow(QMainWindow):
         mode = str(self.mode_combo.currentData() or "music")
         self.display.set_mode(mode, time.monotonic())
         if self.display.mode != mode:  # e.g. Texto livre without text
-            self.log("Modo Texto livre precisa de um texto; escreva no campo abaixo.")
+            self.log(tr("Modo Texto livre precisa de um texto; escreva no campo abaixo."))
             self._select_mode_in_combo(self.display.mode)
         self.settings.setValue("display_mode", self.display.mode)
 
     def on_display_mode_from_radio(self, mode: str) -> None:
         self._select_mode_in_combo(mode)
         self.settings.setValue("display_mode", mode)
-        self.log(f"Visor: modo {MODE_NAMES.get(mode, mode)} (botao do radio).")
+        self.log(tr("Visor: modo {0} (botao do radio).").format(MODE_NAMES.get(mode, mode)))
 
     def on_display_effect_changed(self, _index: int | None = None) -> None:
         effect = self.selected_effect()
@@ -869,7 +884,7 @@ class MainWindow(QMainWindow):
                 self.bridge.equalizer_done.emit()
 
         self.run_bg(
-            "Ativando o equalizador (instala o Equalizer APO so na saida Philips). Aceite o UAC.",
+            tr("Ativando o equalizador (instala o Equalizer APO so na saida Philips). Aceite o UAC."),
             install_safely,
         )
 
@@ -880,7 +895,7 @@ class MainWindow(QMainWindow):
             finally:
                 self.bridge.equalizer_done.emit()
 
-        self.run_bg("Removendo o equalizador da saida Philips. Aceite o UAC.", remove_safely)
+        self.run_bg(tr("Removendo o equalizador da saida Philips. Aceite o UAC."), remove_safely)
 
     def on_notifications_changed(self, _state: int | None = None) -> None:
         enabled = self.notify_checkbox.isChecked()
@@ -889,7 +904,7 @@ class MainWindow(QMainWindow):
             self.notification_watcher.start()
         else:
             self.notification_watcher.stop()
-            self.log("Notificacoes do Windows no visor: desligadas.")
+            self.log(tr("Notificacoes do Windows no visor: desligadas."))
 
     def on_windows_notification(self, notification) -> None:
         """Called from the watcher thread: show it on the display at once."""
@@ -897,11 +912,11 @@ class MainWindow(QMainWindow):
         if self.notify_body_checkbox.isChecked() and notification.body:
             pages.append(notification.body)
         self.display.notify_pages(pages, time.monotonic())
-        self.bridge.log.emit(f"Notificacao no visor: {notification.app}")
+        self.bridge.log.emit(tr("Notificacao no visor: {0}").format(notification.app))
 
     def on_windows_volume_level(self, percent: int, muted: bool) -> None:
         """Called from the volume thread: show VOL/MUDO on the display at once."""
-        text = "MUDO" if muted else f"VOL {percent:3d}%"
+        text = tr("MUDO") if muted else f"VOL {percent:3d}%"
         self.display.notify(text, time.monotonic(), 1.8)
 
     def on_software_volume_changed(self, _state: int | None = None) -> None:
@@ -916,13 +931,13 @@ class MainWindow(QMainWindow):
     def refresh_now_playing(self) -> None:
         info = self.media_monitor.snapshot()
         if not info.title and not info.artist:
-            text = "Tocando agora: -"
+            text = tr("Tocando agora: -")
         else:
-            parts = [display_text(info.title, 60) or "(sem titulo)"]
+            parts = [display_text(info.title, 60) or tr("(sem titulo)")]
             if info.artist:
                 parts.append(display_text(info.artist, 40))
             state = {"playing": "tocando", "paused": "pausado", "stopped": "parado"}.get(info.status, "")
-            text = "Tocando agora: " + " - ".join(parts) + (f"  [{state}]" if state else "")
+            text = tr("Tocando agora: ") + " - ".join(parts) + (f"  [{state}]" if state else "")
         if self.now_playing_label.text() != text:
             self.now_playing_label.setText(text)
         # Same characters as the stereo display (spaces kept, upper case).
@@ -941,9 +956,9 @@ class MainWindow(QMainWindow):
         self.tray_icon.setToolTip("Philips USB PC Link Activator for Windows")
 
         menu = QMenu(self)
-        open_action = QAction("Abrir", self)
-        activate_action = QAction("Ativar PC Link", self)
-        quit_action = QAction("Sair", self)
+        open_action = QAction(tr("Abrir"), self)
+        activate_action = QAction(tr("Ativar PC Link"), self)
+        quit_action = QAction(tr("Sair"), self)
 
         open_action.triggered.connect(self.restore_from_tray)
         activate_action.triggered.connect(lambda: self.activate_now(auto=False))
@@ -1001,7 +1016,7 @@ class MainWindow(QMainWindow):
         if not self._tray_notice_shown and self.tray_icon.isVisible():
             self.tray_icon.showMessage(
                 "Philips USB PC Link Activator for Windows",
-                "O app continua na bandeja. Clique com o botao direito no icone e 'Sair' para fechar.",
+                tr("O app continua na bandeja. Clique com o botao direito no icone e 'Sair' para fechar."),
                 QSystemTrayIcon.Information,
                 3000,
             )
@@ -1015,6 +1030,16 @@ class MainWindow(QMainWindow):
     def quit_from_tray(self) -> None:
         self._force_quit = True
         self.close()
+
+    def change_language(self) -> None:
+        choice = str(self.language_combo.currentData() or "auto")
+        self.settings.setValue(i18n.SETTINGS_KEY, choice)
+        self.settings.sync()
+        if i18n.resolve(choice) == i18n.language():
+            return  # same language (e.g. Automatico when Windows is already in it)
+        # Texts are read once at start: quit cleanly and open again.
+        self.restart_requested = True
+        self.quit_from_tray()
 
     def on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
@@ -1070,13 +1095,13 @@ class MainWindow(QMainWindow):
         if not self._safe_mode:
             self._set_safe_mode(True)
             self.bridge.log.emit(
-                "O radio reiniciou logo depois de receber o codigo do driver Philips. "
-                "Para nao ficar reiniciando, o app passa a usar o modo seguro (so a ativacao simples)."
+                tr("O radio reiniciou logo depois de receber o codigo do driver Philips. "
+                "Para nao ficar reiniciando, o app passa a usar o modo seguro (so a ativacao simples).")
             )
         else:
             self._auto_paused = True
             self.bridge.log.emit(
-                "O radio reiniciou de novo. A ativacao automatica foi pausada; use Ativar para tentar."
+                tr("O radio reiniciou de novo. A ativacao automatica foi pausada; use Ativar para tentar.")
             )
 
     def selected_device_family(self) -> str:
@@ -1092,11 +1117,11 @@ class MainWindow(QMainWindow):
         self._auto_paused = False
         if self._safe_mode:
             self._set_safe_mode(False)
-            self.log("Modo seguro desligado: a proxima ativacao volta a ser a completa.")
+            self.log(tr("Modo seguro desligado: a proxima ativacao volta a ser a completa."))
         if family == "MCM":
-            self.log("Modo MCM selecionado: sera usada a negociacao do Sound Agent 2.")
+            self.log(tr("Modo MCM selecionado: sera usada a negociacao do Sound Agent 2."))
         else:
-            self.log("Modo FWM/FWC selecionado: sera usada a ativacao PC Link padrao.")
+            self.log(tr("Modo FWM/FWC selecionado: sera usada a ativacao PC Link padrao."))
         if self._control_ready and self.auto_checkbox.isChecked() and not self._operation_running:
             self.activate_now(auto=True)
         else:
@@ -1108,7 +1133,7 @@ class MainWindow(QMainWindow):
             if exclusive:
                 lock_acquired = self._operation_lock.acquire(blocking=False)
                 if not lock_acquired:
-                    self.bridge.log.emit("Operacao USB em andamento; aguarde terminar.")
+                    self.bridge.log.emit(tr("Operacao USB em andamento; aguarde terminar."))
                     return
                 self._operation_running = True
                 self.bridge.refresh.emit()
@@ -1118,7 +1143,7 @@ class MainWindow(QMainWindow):
                 if result and log_result:
                     self.bridge.log.emit(str(result))
             except Exception as exc:
-                self.bridge.log.emit(f"Erro: {exc}")
+                self.bridge.log.emit(tr("Erro: {0}").format(exc))
             finally:
                 if lock_acquired:
                     self._operation_running = False
@@ -1136,7 +1161,7 @@ class MainWindow(QMainWindow):
                 status = get_status()
                 self.bridge.device_status.emit(status)
             except Exception as exc:
-                self.bridge.status.emit(f"Falha ao verificar status: {exc}")
+                self.bridge.status.emit(tr("Falha ao verificar status: {0}").format(exc))
             finally:
                 self._status_running = False
 
@@ -1146,24 +1171,26 @@ class MainWindow(QMainWindow):
         try:
             self.bridge.status.emit(status.summary)
         except Exception as exc:
-            self.bridge.status.emit(f"Falha ao aplicar status: {exc}")
+            self.bridge.status.emit(tr("Falha ao aplicar status: {0}").format(exc))
             return
 
         if status.profile:
             self.radio_listener.set_profile(status.profile)
             self.pc_link_host.profile = status.profile
             self.profile_label.setText(
-                f"Perfil: {status.profile.display_name} ({status.profile.vid_pid_label})"
+                tr("Perfil: {0} ({1})").format(status.profile.display_name, status.profile.vid_pid_label)
             )
         else:
-            self.profile_label.setText("Perfil: nenhum aparelho suportado detectado")
+            self.profile_label.setText(tr("Perfil: nenhum aparelho suportado detectado"))
 
         if status.present and status.interface3_ok:
-            self.header.set_led("on", "CONECTADO")
+            self.header.set_led("on", tr("CONECTADO"))
+        elif status.present and not admin_tasks.is_winusb(status.interface3_service):
+            self.header.set_led("wait", tr("SEM DRIVER"))  # step 1: Instalar Driver WinUSB
         elif status.present:
-            self.header.set_led("wait", "PREPARANDO")
+            self.header.set_led("wait", tr("PREPARANDO"))
         else:
-            self.header.set_led("off", "DESCONECTADO")
+            self.header.set_led("off", tr("DESCONECTADO"))
         self.lcd.set_indicator("USB", bool(status.present))
         previous = getattr(self, "_last_status", None)
         audio_back = bool(status.present and status.audio_present) and not (
@@ -1179,23 +1206,23 @@ class MainWindow(QMainWindow):
         can_install = bool(status.profile and status.present and not driver_installed and not operation_running)
         self.install_button.setEnabled(can_install)
         if operation_running:
-            self.install_button.setText("Aguarde...")
+            self.install_button.setText(tr("Aguarde..."))
         elif not status.present:
-            self.install_button.setText("Aguardando Aparelho")
+            self.install_button.setText(tr("Aguardando Aparelho"))
         elif driver_installed:
-            self.install_button.setText("Driver WinUSB Instalado")
+            self.install_button.setText(tr("Driver WinUSB Instalado"))
         else:
-            self.install_button.setText("Instalar Driver WinUSB")
+            self.install_button.setText(tr("Instalar Driver WinUSB"))
 
         self.family_combo.setEnabled(not operation_running)
         self.activate_button.setEnabled(status.interface3_ok and not operation_running and not self._pc_link_active)
-        active_text = "Sound Agent Ativo" if self.selected_device_family() == "MCM" else "PC Link Ativo"
-        self.activate_button.setText(active_text if status.interface3_ok and self._pc_link_active else "Ativar PC Link Agora")
+        active_text = tr("Sound Agent Ativo") if self.selected_device_family() == "MCM" else tr("PC Link Ativo")
+        self.activate_button.setText(active_text if status.interface3_ok and self._pc_link_active else tr("Ativar PC Link Agora"))
         self.default_button.setEnabled(status.audio_present and not operation_running)
         self.learn_button.setEnabled(status.interface3_ok and not operation_running)
         self.log_button.setEnabled(not operation_running)
         self.restore_button.setEnabled(bool(status.present and status.interface3_service and not operation_running))
-        self.default_button.setText("Saida Padrao Ativa" if status.default_output else "Usar Como Saida Padrao")
+        self.default_button.setText(tr("Saida Padrao Ativa") if status.default_output else tr("Usar Como Saida Padrao"))
 
         ready = bool(status.interface3_ok)
         connection_changed = bool(
@@ -1223,11 +1250,11 @@ class MainWindow(QMainWindow):
             self.sync_button_listener()
         elif self.radio_listener.running:
             self.radio_listener.stop()
-            self.bridge.log.emit("Leitor de botoes pausado: aguardando o USB PC Link reconectar.")
+            self.bridge.log.emit(tr("Leitor de botoes pausado: aguardando o USB PC Link reconectar."))
 
         was_ready = self.last_ready
         if ready and not was_ready:
-            self.bridge.log.emit("Philips pronto.")
+            self.bridge.log.emit(tr("Philips pronto."))
         self.last_ready = ready
         self._update_steps(status)
 
@@ -1257,22 +1284,20 @@ class MainWindow(QMainWindow):
                 status = get_status()
                 last_summary = status.summary
                 if status.interface3_ok:
-                    return "Driver WinUSB instalado e interface de controle pronta."
+                    return tr("Driver WinUSB instalado e interface de controle pronta.")
                 time.sleep(1)
             return (
-                "Driver instalado, mas o Windows ainda nao liberou a interface para controle. "
-                f"Ultimo status: {last_summary or 'sem status'}. "
-                "Tire e coloque o cabo USB, selecione PC Link novamente e aguarde o app atualizar."
+                tr("Driver instalado, mas o Windows ainda nao liberou a interface para controle. Ultimo status: {0}. Tire e coloque o cabo USB, selecione PC Link novamente e aguarde o app atualizar.").format(last_summary or 'sem status')
             )
 
         self.run_bg(
-            "Instalando WinUSB somente na Interface 3. Aceite o UAC.",
+            tr("Instalando WinUSB somente na Interface 3. Aceite o UAC."),
             install_safely,
             exclusive=True,
         )
 
     def activate_now(self, auto: bool = False) -> None:
-        label = "Auto-reativando PC Link..." if auto else "Ativando PC Link..."
+        label = tr("Auto-reativando PC Link...") if auto else tr("Ativando PC Link...")
         family = self.selected_device_family()
         if not auto:
             self._auto_paused = False
@@ -1302,7 +1327,7 @@ class MainWindow(QMainWindow):
                 if family == "MCM":
                     self._next_mcm_retry_at = time.time() + MCM_RETRY_SECONDS
                     self.bridge.log.emit(
-                        f"Sound Agent: nova tentativa automatica em {MCM_RETRY_SECONDS:.0f} segundos."
+                        tr("Sound Agent: nova tentativa automatica em {0:.0f} segundos.").format(MCM_RETRY_SECONDS)
                     )
                     self.bridge.mcm_retry.emit(int(MCM_RETRY_SECONDS * 1000))
                 raise
@@ -1318,17 +1343,17 @@ class MainWindow(QMainWindow):
         self.run_bg(label, activate_safely, log_result=log_result, exclusive=True)
 
     def set_default_output_now(self) -> None:
-        self.run_bg("Definindo Philips como saida padrao do Windows...", set_default_output)
+        self.run_bg(tr("Definindo Philips como saida padrao do Windows..."), set_default_output)
 
     def export_log_now(self) -> None:
         chosen, _ = QFileDialog.getSaveFileName(
             self,
-            "Salvar log como",
+            tr("Salvar log como"),
             str(default_log_path()),
-            "Texto (*.txt);;Todos os arquivos (*)",
+            tr("Texto (*.txt);;Todos os arquivos (*)"),
         )
         if not chosen:
-            self.log("Log cancelado.")
+            self.log(tr("Log cancelado."))
             return
 
         family = self.selected_device_family()
@@ -1341,9 +1366,9 @@ class MainWindow(QMainWindow):
                 app_trace=session_trace,
                 pc_link=self.pc_link,
             )
-            return f"Log salvo: {saved}"
+            return tr("Log salvo: {0}").format(saved)
 
-        self.run_bg("Gerando log...", export_safely)
+        self.run_bg(tr("Gerando log..."), export_safely)
 
     # ----- Aprender controle -----
 
@@ -1389,12 +1414,12 @@ class MainWindow(QMainWindow):
         if not self._control_ready:
             QMessageBox.information(
                 self,
-                "Aprender Controle",
-                "Ative o PC Link antes de aprender o controle (o aparelho precisa estar pronto).",
+                tr("Aprender Controle"),
+                tr("Ative o PC Link antes de aprender o controle (o aparelho precisa estar pronto)."),
             )
             return
         if not self._operation_lock.acquire(blocking=False):
-            self.log("Operacao USB em andamento; aguarde terminar.")
+            self.log(tr("Operacao USB em andamento; aguarde terminar."))
             return
 
         was_listening = self.radio_listener.running
@@ -1405,15 +1430,13 @@ class MainWindow(QMainWindow):
         try:
             for action_id, label, _bit, _vk in LEARNABLE_ACTIONS:
                 box = QMessageBox(self)
-                box.setWindowTitle("Aprender Controle")
+                box.setWindowTitle(tr("Aprender Controle"))
                 box.setText(
-                    f"Botao: {label}\n\n"
-                    "Clique em Capturar e aperte esse botao no controle.\n"
-                    "Pular mantem o que ja estava; Encerrar para a captura."
+                    tr("Botao: {0}\n\nClique em Capturar e aperte esse botao no controle.\nPular mantem o que ja estava; Encerrar para a captura.").format(label)
                 )
-                capture = box.addButton("Capturar", QMessageBox.AcceptRole)
-                skip = box.addButton("Pular", QMessageBox.RejectRole)
-                stop = box.addButton("Encerrar", QMessageBox.DestructiveRole)
+                capture = box.addButton(tr("Capturar"), QMessageBox.AcceptRole)
+                skip = box.addButton(tr("Pular"), QMessageBox.RejectRole)
+                stop = box.addButton(tr("Encerrar"), QMessageBox.DestructiveRole)
                 box.exec()
                 clicked = box.clickedButton()
                 if clicked is stop:
@@ -1421,25 +1444,25 @@ class MainWindow(QMainWindow):
                 if clicked is skip:
                     continue
 
-                self.log(f"Aprendendo '{label}': aperte o botao no controle agora...")
+                self.log(tr("Aprendendo '{0}': aperte o botao no controle agora...").format(label))
                 try:
                     data = self._capture_one(8.0)
                 except Exception as exc:  # noqa: BLE001
-                    self.log(f"Falha ao capturar '{label}': {exc}")
+                    self.log(tr("Falha ao capturar '{0}': {1}").format(label, exc))
                     continue
                 if data is None:
-                    self.log(f"Nada recebido para '{label}' (tempo esgotado).")
+                    self.log(tr("Nada recebido para '{0}' (tempo esgotado).").format(label))
                     continue
                 key = data.hex()
                 # One code maps to one action: drop any earlier binding of it.
                 learned = {k: v for k, v in learned.items() if k != key}
                 learned[key] = action_id
-                self.log(f"'{label}' aprendido: {data.hex(' ')}")
+                self.log(tr("'{0}' aprendido: {1}").format(label, data.hex(' ')))
 
             self._learned_map = learned
             self.settings.setValue(self._learned_key(), json.dumps(learned))
             self.radio_listener.set_learned_map(learned)
-            self.log(f"Controle salvo: {len(learned)} botao(oes) mapeado(s).")
+            self.log(tr("Controle salvo: {0} botao(oes) mapeado(s).").format(len(learned)))
         finally:
             self._operation_running = False
             self._operation_lock.release()
@@ -1448,34 +1471,24 @@ class MainWindow(QMainWindow):
             self.bridge.refresh.emit()
 
     def restore_control_driver_now(self) -> None:
-        self.run_bg("Restaurando Interface 3 para HID do Windows. Aceite o UAC.", restore_control_driver, exclusive=True)
+        self.run_bg(tr("Restaurando Interface 3 para HID do Windows. Aceite o UAC."), restore_control_driver, exclusive=True)
 
     def show_about(self) -> None:
         QMessageBox.about(
             self,
-            "Sobre",
+            tr("Sobre"),
             (
-                "Philips USB PC Link Activator for Windows\n\n"
-                "Idealizado e testado originalmente por Rafael Jaeger.\n"
-                "Criado para recuperar o USB PC Link de aparelhos Philips antigos "
-                "em Windows modernos.\n\n"
-                f"Versao {app_version()}\n\n"
-                "FWM/FWC: ativacao PC Link padrao.\n"
-                "MCM: inicializacao do Sound Agent 2.\n"
-                "Visor e controles: protocolo PhilipsRemote (MusicMatch) com a "
-                "musica atual do Windows.\n\n"
-                "Perfis USB: Philips Audio Set 0471:0111 (controle MI_03) e "
-                "UAC3553B 0471:0110 (controle MI_02, contribuicao de geracerejo)."
+                tr("Philips USB PC Link Activator for Windows\n\nIdealizado e testado originalmente por Rafael Jaeger.\nCriado para recuperar o USB PC Link de aparelhos Philips antigos em Windows modernos.\n\nVersao {0}\n\nFWM/FWC: ativacao PC Link padrao.\nMCM: inicializacao do Sound Agent 2.\nVisor e controles: protocolo PhilipsRemote (MusicMatch) com a musica atual do Windows.\n\nPerfis USB: Philips Audio Set 0471:0111 (controle MI_03) e UAC3553B 0471:0110 (controle MI_02, contribuicao de geracerejo).").format(app_version())
             ),
         )
 
     def sync_startup(self) -> None:
         try:
             set_start_with_windows(self.startup_checkbox.isChecked())
-            state = "ligado" if self.startup_checkbox.isChecked() else "desligado"
-            self.log(f"Iniciar com o Windows: {state}.")
+            state = tr("ligado") if self.startup_checkbox.isChecked() else tr("desligado")
+            self.log(tr("Iniciar com o Windows: {0}.").format(state))
         except Exception as exc:
-            self.log(f"Erro ao alterar inicializacao: {exc}")
+            self.log(tr("Erro ao alterar inicializacao: {0}").format(exc))
 
     def listener_required(self) -> bool:
         """The control channel must stay open to answer the unit's requests."""
@@ -1529,14 +1542,14 @@ class MainWindow(QMainWindow):
             if not self.radio_listener.running:
                 self.radio_listener.start()
                 if self.selected_device_family() == "MCM":
-                    self.log("Canal continuo do Sound Agent/PC Link ligado.")
+                    self.log(tr("Canal continuo do Sound Agent/PC Link ligado."))
                 elif self.buttons_checkbox.isChecked():
-                    self.log("Leitor de botoes e PC Link do radio ligado.")
+                    self.log(tr("Leitor de botoes e PC Link do radio ligado."))
                 else:
-                    self.log("Canal PC Link ligado (botoes desativados).")
+                    self.log(tr("Canal PC Link ligado (botoes desativados)."))
         elif self.radio_listener.running:
             self.radio_listener.stop()
-            self.log("Leitor de botoes do radio desligado.")
+            self.log(tr("Leitor de botoes do radio desligado."))
 
     def on_radio_button(self, name: str, raw: bytes) -> None:
         if name.startswith("PC Link:") or name.startswith("Setup Philips:"):
@@ -1552,7 +1565,7 @@ class MainWindow(QMainWindow):
         if name.startswith("Status do aparelho"):
             self.bridge.log.emit(f"{name} raw={raw.hex(' ')}")
             return
-        self.bridge.log.emit(f"Botao: {name} raw={raw.hex(' ')}")
+        self.bridge.log.emit(tr("Botao: {0} raw={1}").format(name, raw.hex(' ')))
 
     def on_button_error(self, message: str) -> None:
         if "LIBUSB_ERROR_ACCESS" in message:
@@ -1560,7 +1573,7 @@ class MainWindow(QMainWindow):
         if message == self._last_button_error and time.time() < self._buttons_backoff_until:
             return
         self._last_button_error = message
-        channel = "Sound Agent/controle" if self.selected_device_family() == "MCM" else "Botoes"
+        channel = tr("Sound Agent/controle") if self.selected_device_family() == "MCM" else tr("Botoes")
         self.bridge.log.emit(f"{channel}: {message}")
 
 
@@ -1599,6 +1612,23 @@ def main() -> int:
         return app.exec()
     finally:
         server.close()
+        if window.restart_requested:
+            restart_app()
+
+
+def restart_app() -> None:
+    """Open a new copy of the app (after a language change). Called on the way out."""
+    if getattr(sys, "frozen", False):
+        command = [sys.executable]
+    else:
+        command = [sys.executable, os.path.abspath(__file__)]
+    env = dict(os.environ)
+    # The new copy must unpack its own files: this one deletes its folder on exit.
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    try:
+        subprocess.Popen(command, env=env, close_fds=True, creationflags=0x00000008)  # DETACHED_PROCESS
+    except OSError:
+        pass
 
 
 if __name__ == "__main__":
