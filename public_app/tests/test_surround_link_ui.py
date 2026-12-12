@@ -66,6 +66,11 @@ class FakeEngine:
     def status(self):
         return self.status_value
 
+    levels_value = ([], [])
+
+    def levels(self):
+        return self.levels_value
+
 
 def ui_surround_link_engine():
     return home_theater_engine.HomeTheaterEngine
@@ -476,6 +481,48 @@ class SurroundLinkPanelTests(unittest.TestCase):
         self.assertTrue(panel.config.full_range)
         panel.bass_box.setChecked(False)
         self.assertFalse(panel.full_range_box.isEnabled())
+
+    def test_meters_show_the_peak_and_hold_the_clip(self):
+        panel = self.panel(2)
+        panel.start()
+        panel._engine.levels_value = ([0.5, 0.1, 0.0, 0.0], [0, 0, 0, 0])
+        panel._poll_levels()
+        left = panel._rows[0].meters[0]
+        self.assertAlmostEqual(left.max_db, -6.02, places=1)
+        self.assertFalse(left.clipped)
+        self.assertEqual(panel.room.clipping, set())
+        # The sub of radio 2 goes over full scale once.
+        panel._engine.levels_value = ([0.2, 0.1, 0.0, 1.4], [0, 0, 0, 3])
+        panel._poll_levels()
+        sub = panel._rows[1].meters[1]
+        self.assertTrue(sub.clipped)
+        self.assertGreater(sub.max_db, 0)
+        self.assertEqual(panel.room.clipping, {3})
+        # Quiet again: the CLIP light stays until the user clears it.
+        panel._engine.levels_value = ([0.2, 0.1, 0.0, 0.3], [0, 0, 0, 3])
+        for _ in range(40):
+            panel._poll_levels()
+        self.assertTrue(sub.clipped)
+        self.assertLess(sub.level_db, -9)
+        panel.stop()
+        self.assertTrue(sub.clipped)  # still there to read after stopping
+        panel.clear_meters_button.click()
+        self.assertFalse(sub.clipped)
+        self.assertLess(sub.max_db, -100)
+        self.assertEqual(panel.room.clipping, set())
+
+    def test_old_clips_do_not_light_a_fresh_meter(self):
+        panel = self.panel(1)
+        panel.start()
+        panel._engine.levels_value = ([0.3, 0.3], [5, 0])
+        panel._poll_levels()  # counted before the screen started watching
+        self.assertFalse(panel._rows[0].meters[0].clipped)
+        panel._engine.levels_value = ([1.2, 0.3], [6, 0])
+        panel._poll_levels()
+        self.assertTrue(panel._rows[0].meters[0].clipped)
+        panel._rows[0].meters[0].clear()
+        panel._poll_levels()
+        self.assertFalse(panel._rows[0].meters[0].clipped)
 
 
 if __name__ == "__main__":

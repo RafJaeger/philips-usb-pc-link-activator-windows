@@ -159,6 +159,7 @@ class RoomMap(QWidget):
         self.config: ht.TheaterConfig | None = None
         self.selected_box = -1
         self.testing_box: int | None = None
+        self.clipping: set[int] = set()  # boxes whose CLIP light is on
         self._drag = -1
         self._span = 4.0  # metres from the centre to the edge of the view
         self.setMinimumSize(320, 340)
@@ -290,6 +291,10 @@ class RoomMap(QWidget):
             painter.setPen(Qt.NoPen)
             painter.setBrush(glow)
             painter.drawRoundedRect(rect.adjusted(-7, -7, 7, 7), 12, 12)
+        if index in self.clipping:
+            painter.setPen(QPen(QColor("#ff4d4d"), 3))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(-4, -4, 4, 4), 10, 10)
         fill = QColor(color)
         fill.setAlpha(60)
         selected = index == self.selected_box
@@ -333,6 +338,132 @@ class RoomMap(QWidget):
             self.fit()
             self.update()
             self.released.emit(index)
+
+
+# ============================================================ level meter
+
+METER_FLOOR_DB = -48.0
+METER_TOP_DB = 3.0
+METER_FALL_DB = 1.5  # per tick (50 ms): about 30 dB per second
+METER_HOLD_TICKS = 30  # the peak mark stays 1.5 s
+
+
+def _to_db(peak: float) -> float:
+    return 20 * math.log10(peak) if peak > 1e-6 else -120.0
+
+
+class LevelMeter(QWidget):
+    """Peak meter of one box: the bar, the highest peak since the last reset
+    and a CLIP light that stays on until the user clicks the meter."""
+
+    reset = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.level_db = -120.0
+        self.hold_db = -120.0
+        self.max_db = -120.0
+        self.clipped = False
+        self._hold_ticks = 0
+        self._clip_base: int | None = None  # engine clip count at the last reset
+        self.setFixedHeight(18)
+        self.setMinimumWidth(120)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(
+            tr("Pico desta caixa. Se acender CLIP, o som passou do maximo e distorce: "
+               "abaixe o Volume da caixa no passo 4. Clique para zerar.")
+        )
+
+    def feed(self, peak: float, clips: int) -> None:
+        """One tick of the screen timer with the engine's numbers."""
+        db = _to_db(peak)
+        self.level_db = max(db, self.level_db - METER_FALL_DB)
+        if db >= self.hold_db:
+            self.hold_db, self._hold_ticks = db, METER_HOLD_TICKS
+        elif self._hold_ticks > 0:
+            self._hold_ticks -= 1
+        else:
+            self.hold_db -= METER_FALL_DB
+        self.max_db = max(self.max_db, db)
+        if self._clip_base is None or clips < self._clip_base:
+            self._clip_base = clips  # first tick, or the engine started again
+        if clips > self._clip_base:
+            self.clipped = True
+        self.update()
+
+    def idle(self) -> None:
+        """The engine stopped: the bar drops, the max and CLIP stay to read."""
+        self.level_db = self.hold_db = -120.0
+        self._clip_base = None
+        self.update()
+
+    def clear(self) -> None:
+        self.max_db = -120.0
+        self.clipped = False
+        self._clip_base = None
+        self.update()
+
+    def mousePressEvent(self, _event) -> None:  # noqa: N802
+        self.clear()
+        self.reset.emit()
+
+    def _x(self, db: float, left: float, width: float) -> float:
+        span = METER_TOP_DB - METER_FLOOR_DB
+        return left + width * (min(METER_TOP_DB, max(METER_FLOOR_DB, db)) - METER_FLOOR_DB) / span
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        h = self.height()
+        lamp_w, text_w = 38, 54
+        bar = QRectF(0.5, 3.5, max(10.0, self.width() - lamp_w - text_w - 8), h - 7)
+        painter.setPen(QPen(QColor(PANEL_EDGE), 1))
+        painter.setBrush(QColor("#0d1116"))
+        painter.drawRoundedRect(bar, 3, 3)
+        inner = bar.adjusted(1.5, 1.5, -1.5, -1.5)
+        level = self._x(self.level_db, inner.left(), inner.width())
+        if level > inner.left():
+            zones = ((-12.0, "#43c97a"), (0.0, LED_WAIT), (METER_TOP_DB, "#ff4d4d"))
+            start = METER_FLOOR_DB
+            painter.setPen(Qt.NoPen)
+            for end, color in zones:
+                x0 = self._x(start, inner.left(), inner.width())
+                x1 = min(level, self._x(end, inner.left(), inner.width()))
+                if x1 > x0:
+                    painter.setBrush(QColor(color))
+                    painter.drawRect(QRectF(x0, inner.top(), x1 - x0, inner.height()))
+                start = end
+        # 0 dB line: past it the box clips.
+        zero = self._x(0.0, inner.left(), inner.width())
+        painter.setPen(QPen(QColor("#c7ccd3"), 1))
+        painter.drawLine(QPointF(zero, bar.top()), QPointF(zero, bar.bottom()))
+        if self.hold_db > METER_FLOOR_DB:
+            mark = self._x(self.hold_db, inner.left(), inner.width())
+            painter.setPen(QPen(QColor("#ff4d4d" if self.hold_db > 0 else TEXT), 2))
+            painter.drawLine(QPointF(mark, inner.top()), QPointF(mark, inner.bottom()))
+
+        small = QFont(self.font())
+        small.setPointSizeF(8)
+        painter.setFont(small)
+        text = QRectF(bar.right() + 4, 0, text_w, h)
+        if self.max_db > -100:
+            value = f"{self.max_db:+.1f} dB".replace(".", ",")
+            painter.setPen(QColor("#ff4d4d" if self.max_db > 0 else MUTED))
+        else:
+            value = "-- dB"
+            painter.setPen(QColor(MUTED))
+        painter.drawText(text, Qt.AlignVCenter | Qt.AlignRight, value)
+
+        lamp = QRectF(self.width() - lamp_w + 0.5, 1.5, lamp_w - 1, h - 3)
+        painter.setPen(QPen(QColor("#ff8080" if self.clipped else PANEL_EDGE), 1))
+        painter.setBrush(QColor("#d92b2b" if self.clipped else "#22272e"))
+        painter.drawRoundedRect(lamp, 4, 4)
+        bold = QFont(small)
+        bold.setBold(True)
+        painter.setFont(bold)
+        painter.setPen(QColor("white" if self.clipped else "#5d6570"))
+        painter.drawText(lamp, Qt.AlignCenter, "CLIP")
+        painter.end()
 
 
 # ============================================================= mode cards
@@ -415,6 +546,7 @@ class RadioRow(QFrame):
 
         self.combos: list[QComboBox] = []
         self.tests: list[QPushButton] = []
+        self.meters: list[LevelMeter] = []
         sides = QHBoxLayout()
         sides.setSpacing(14)
         for side, box in enumerate(radio.boxes()):
@@ -436,11 +568,14 @@ class RadioRow(QFrame):
             line.setSpacing(6)
             line.addWidget(combo, 1)
             line.addWidget(test)
+            meter = LevelMeter()
             column.addWidget(caption)
             column.addLayout(line)
+            column.addWidget(meter)
             sides.addLayout(column, 1)
             self.combos.append(combo)
             self.tests.append(test)
+            self.meters.append(meter)
 
         display_caption = QLabel(tr("Visor"))
         display_caption.setObjectName("sideLabel")
@@ -562,6 +697,9 @@ class SurroundLinkPanel(QWidget):
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(500)
         self._status_timer.timeout.connect(self._poll_status)
+        self._meter_timer = QTimer(self)
+        self._meter_timer.setInterval(50)
+        self._meter_timer.timeout.connect(self._poll_levels)
 
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
@@ -683,6 +821,19 @@ class SurroundLinkPanel(QWidget):
             "o modo passa para Personalizado. No campo Visor vai o que aparece na tela "
             "do radio, tipo L R ou SUBWOOFER.")
         ))
+        layout.addWidget(_hint(
+            tr("A barra embaixo de cada caixa mostra o pico do som dela. O numero e o maior pico "
+            "desde que zerou. Se acender CLIP, a caixa passou do maximo e distorce: abaixe o "
+            "Volume da caixa no passo 4. Clique na barra para zerar.")
+        ))
+        clear_line = QHBoxLayout()
+        self.clear_meters_button = QPushButton(tr("Zerar picos"))
+        self.clear_meters_button.setObjectName("secondaryButton")
+        self.clear_meters_button.setToolTip(tr("Apaga o maior pico e o CLIP de todas as caixas"))
+        self.clear_meters_button.clicked.connect(self._clear_meters)
+        clear_line.addWidget(self.clear_meters_button)
+        clear_line.addStretch(1)
+        layout.addLayout(clear_line)
         self.radio_list = QVBoxLayout()
         self.radio_list.setSpacing(8)
         layout.addLayout(self.radio_list)
@@ -1104,9 +1255,12 @@ class SurroundLinkPanel(QWidget):
             row.focus_box.connect(self._select_box)
             row.remove_clicked.connect(self._remove_radio)
             row.display_changed.connect(self._on_display_text)
+            for meter in row.meters:
+                meter.reset.connect(self._sync_clipping)
             self.radio_list.addWidget(row)
             self._rows.append(row)
         self.no_radio_label.setVisible(not self._rows)
+        self._sync_clipping()
         self._sync_testable()
         self._update_row_states()
 
@@ -1464,6 +1618,8 @@ class SurroundLinkPanel(QWidget):
         self._engine.start(self._copy_config())
         self._output_check, self._output_moved = 3, False  # check the output on the first poll
         self._status_timer.start()
+        self._clear_meters()
+        self._meter_timer.start()
         self._set_active(True)
         self._sync_power()
         self.state_label.setText(tr("Ligando..."))
@@ -1500,6 +1656,7 @@ class SurroundLinkPanel(QWidget):
         if self._engine is not None:
             self._engine.stop()
         self._status_timer.stop()
+        self._stop_meters()
         self._restore_default()
         self._set_active(False)
         self._sync_power()
@@ -1511,6 +1668,7 @@ class SurroundLinkPanel(QWidget):
         """App is quitting: stop the audio and give Windows its output back."""
         self._save_timer.stop()
         self._status_timer.stop()
+        self._meter_timer.stop()
         self.settings.setValue(SETTINGS_KEY, self.config.to_json())
         if self._engine is not None:
             self._engine.stop()
@@ -1599,6 +1757,7 @@ class SurroundLinkPanel(QWidget):
         if not self._engine.running:
             # The engine stopped by itself (an error it cannot get past).
             self._status_timer.stop()
+            self._stop_meters()
             self._test(None, False)
             self._restore_default()
             self._set_active(False)
@@ -1627,6 +1786,42 @@ class SurroundLinkPanel(QWidget):
             tr("{0} de {1} {2} tocando, atraso de {3:.0f} ms. O volume continua no Windows.").format(playing, wanted, tr('radio') if wanted == 1 else tr('radios'), status.latency_ms)
         )
         self._update_row_states(status)
+
+    def _poll_levels(self) -> None:
+        if self._engine is None or not self._engine.running:
+            return
+        peaks, clips = self._engine.levels()
+        for row in self._rows:
+            for side, meter in enumerate(row.meters):
+                index = row.index * 2 + side
+                if index < len(peaks):
+                    meter.feed(peaks[index], clips[index])
+                else:
+                    meter.feed(0.0, 0)
+        self._sync_clipping()
+
+    def _stop_meters(self) -> None:
+        self._meter_timer.stop()
+        for row in self._rows:
+            for meter in row.meters:
+                meter.idle()
+
+    def _clear_meters(self) -> None:
+        for row in self._rows:
+            for meter in row.meters:
+                meter.clear()
+        self._sync_clipping()
+
+    def _sync_clipping(self) -> None:
+        clipping = {
+            row.index * 2 + side
+            for row in self._rows
+            for side, meter in enumerate(row.meters)
+            if meter.clipped
+        }
+        if clipping != self.room.clipping:
+            self.room.clipping = clipping
+            self.room.update()
 
     def _windows_output_moved(self) -> bool:
         """Someone picked another output in Windows while we play."""

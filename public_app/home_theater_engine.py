@@ -33,6 +33,7 @@ RETRY_S = 3.0  # unplugged stereo
 SOURCE_RETRY_S = 1.0  # source gone / changed format
 HISTORY_FRAMES = 8192  # recent input, to warm up a new renderer before switching
 TEST_FLOOR_DB = -30.0  # the test tone never goes quieter than this
+CLIP_LEVEL = 1.0  # above full scale Windows cuts the wave: the box distorts
 
 
 @dataclass
@@ -123,6 +124,10 @@ class HomeTheaterEngine:
         self._test_box: int | None = None
         self._test_level = 1.0
         self._status = EngineStatus()
+        # Box meters: highest peak since the screen last asked, and how many
+        # blocks went over full scale (per box, radio * 2 + side).
+        self._peaks = np.zeros(0, dtype=np.float32)
+        self._clips = np.zeros(0, dtype=np.int64)
 
     # ----- public API (any thread) -----
 
@@ -141,6 +146,8 @@ class HomeTheaterEngine:
             self._history = None
             self._test_box = None
             self._status = EngineStatus(running=True, source=config.source_id)
+            self._peaks = np.zeros(0, dtype=np.float32)
+            self._clips = np.zeros(0, dtype=np.int64)
         # Hand the GIL around more often, so the audio thread never waits long
         # for it while the window is busy.
         sys.setswitchinterval(0.001)
@@ -185,6 +192,14 @@ class HomeTheaterEngine:
         with self._lock:
             self._test_box = box_index
             self._test_level = gain
+
+    def levels(self) -> tuple[list[float], list[int]]:
+        """Peak of every box since the last call (1.0 = full scale) and how
+        many blocks of each box went over full scale since it started."""
+        with self._lock:
+            peaks, clips = self._peaks.tolist(), self._clips.tolist()
+            self._peaks = np.zeros_like(self._peaks)
+        return peaks, clips
 
     def status(self) -> EngineStatus:
         with self._lock:
@@ -352,6 +367,7 @@ class HomeTheaterEngine:
             if state.pending is not None:
                 boxes = crossfade(boxes, state.pending.process(block))
                 state.renderer, state.pending = state.pending, None
+            self._measure(boxes)
             for out in state.outputs:
                 if out.resampler is not None and 2 * out.index + 2 <= boxes.shape[1]:
                     out.resampler.push(boxes[:, 2 * out.index : 2 * out.index + 2])
@@ -361,6 +377,19 @@ class HomeTheaterEngine:
             # block, or the level would jump.)
             state.renderer, state.pending = state.pending, None
         self._feed(state.outputs, state.rate)
+
+    def _measure(self, boxes: np.ndarray) -> None:
+        if not boxes.shape[0]:
+            return
+        level = np.abs(boxes)
+        peak = level.max(axis=0)
+        over = (level > CLIP_LEVEL).any(axis=0)
+        with self._lock:
+            if self._peaks.shape != peak.shape:
+                self._peaks = np.zeros(peak.shape, dtype=np.float32)
+                self._clips = np.zeros(peak.shape, dtype=np.int64)
+            np.maximum(self._peaks, peak, out=self._peaks)
+            self._clips += over
 
     def _test_gain(self, config: ht.TheaterConfig | None) -> float:
         """The test tone follows the Windows volume, like the music does."""

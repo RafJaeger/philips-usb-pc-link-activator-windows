@@ -164,6 +164,27 @@ class EngineTests(unittest.TestCase):
         for stream in FakeRender.streams.values():
             self.assertGreater(np.abs(stream.audio()).max(), 0.1)
 
+    def test_meters_measure_every_box_and_count_clips(self):
+        c = config(2)
+        c.auto_distance = False
+        c.radios[1].left.trim_db = 10.0  # 0.5 tone + 10 dB: over full scale
+        c.radios[1].right.mute = True
+        self.engine.start(c)
+        self.assertTrue(self.wait(lambda: self.engine.status().playing))
+        time.sleep(0.4)
+        peaks, clips = self.engine.levels()
+        self.assertEqual(len(peaks), 4)
+        self.assertTrue(0.2 < peaks[0] < 1.0)
+        self.assertGreater(peaks[2], 1.0)
+        self.assertEqual(peaks[3], 0.0)
+        self.assertEqual(clips[0], 0)
+        self.assertGreater(clips[2], 0)
+        self.assertEqual(clips[3], 0)
+        # The peak is "since the last call"; the clip count keeps going.
+        again, later = self.engine.levels()
+        self.assertLess(again[0], 1.0)
+        self.assertGreaterEqual(later[2], clips[2])
+
     def test_without_source_it_stops_with_a_message(self):
         c = config(1)
         c.source_id = ""
